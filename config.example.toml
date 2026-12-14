@@ -523,6 +523,39 @@ max_concurrent_calls_per_analyst = 4
 
 
 # ===========================================================================
+# [hold] -- reter e aprovar a chamada sensivel antes do egresso (ADR-0066)
+# ===========================================================================
+# Uma tool que AGE -- isola um host, bloqueia um IP, revoga uma sessao -- pode
+# ser segurada por um humano antes de sair, no passo 5.5 do Dispatch: depois do
+# registro `allowed`, antes do encaminhamento. So vale para tools sensiveis
+# (ClassSensitive, ADR-0048) que o operador LISTAR aqui; a leitura de rotina
+# nunca e segurada. O padrao e nao segurar nada: ligar o retem numa tool e um
+# ato deliberado, como liberar uma tool sensivel. Todas as chaves sao opcionais.
+#
+# Fail-closed (ADR-0004): um retem que ninguem atende no prazo e RECUSADO, nunca
+# encaminhado, e a recusa vai para a trilha. Ligar o retem numa tool sem gente
+# de plantao para atende-la torna aquela tool indisponivel na pratica.
+
+# As tools seguradas, pelo nome namespaced (`backend.tool`). Vazio = nenhuma.
+# Uma tool aqui que nao seja sensivel nunca e segurada.
+# held_tools = ["edr.isolate_host", "firewall.block_ip"]
+
+# Quanto tempo uma chamada segurada espera o operador antes de falhar fechado.
+# DISTINTO do response.call_timeout: aquele e o teto do backend responder, este
+# e o teto do humano decidir. Mesma pegadinha de unidade do call_timeout --
+# escreva a duracao. Zero ou negativo e recusado: uma chamada segurada sem
+# prazo finito nunca devolve sua vaga de concorrencia no silencio. Padrao "5m".
+# timeout = "5m"
+
+# Quantas chamadas sensiveis um analista pode ter seguradas ao mesmo tempo
+# (ADR-0066 Decisao 6). Uma chamada segurada DEVOLVE a vaga de concorrencia do
+# ADR-0035 enquanto espera e passa a contar contra este orcamento proprio e
+# menor, para que um operador lento nao estrangule a leitura de rotina do
+# analista. Zero ou negativo e recusado. Padrao 2.
+# max_pending_per_analyst = 2
+
+
+# ===========================================================================
 # [oci] -- uid e limites de todo container `oci` (ADR-0034)
 # ===========================================================================
 # Todo `podman run` leva, sempre, `--cap-drop=all` e

@@ -4,7 +4,7 @@
 {{with .Data}}{{with $d := .}}{{with .D}}{{if .Name}}
 <div class="head">
   <h1 class="mono-title">{{vis .Name}}</h1>
-  <p class="sub">{{if eq .Transport "oci"}}Container{{else if eq .Transport "http"}}REST API{{else if eq .Transport "remote"}}Remote MCP{{else}}Process{{end}} · {{template "approval" .Signature}}{{with .Health}} · <span class="badge {{if eq .State "up"}}ok{{else if or (eq .State "reconnecting") (eq .State "down")}}danger{{end}}">{{state .State}}</span>{{end}}</p>
+  <p class="sub">{{if eq .Transport "oci"}}Container{{else if eq .Transport "http"}}REST API{{else if eq .Transport "remote"}}Remote MCP{{else}}Process{{end}} <span class="muted">{{if managed .Transport}}Gatte-managed{{else}}dialed{{end}}</span> · {{template "approval" .Signature}}{{with .Health}} · <span class="badge {{if eq .State "up"}}ok{{else if or (eq .State "reconnecting") (eq .State "down")}}danger{{end}}">{{state .State}}</span>{{end}}</p>
 </div>
 
 <section>

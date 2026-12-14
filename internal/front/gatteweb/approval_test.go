@@ -14,7 +14,7 @@ import (
 // and never the old "attest" wording.
 func TestApprovalBadge_NamesTheConfiguration(t *testing.T) {
 	tmpl, err := template.New("").
-		Funcs(template.FuncMap{"vis": frontkit.VisibleText, "vistext": visibleLines, "state": stateLabel, "since": showTimePtr}).
+		Funcs(template.FuncMap{"vis": frontkit.VisibleText, "vistext": visibleLines, "state": stateLabel, "since": showTimePtr, "managed": managed}).
 		ParseFS(assets, "ui/layout.html", "ui/servers.html")
 	if err != nil {
 		t.Fatalf("parse: %v", err)

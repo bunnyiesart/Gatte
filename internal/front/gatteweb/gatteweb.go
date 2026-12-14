@@ -79,6 +79,7 @@ func New(o Options) (*Front, error) {
 		"state":   stateLabel,
 		"since":   showTimePtr,
 		"formend": formUntil,
+		"managed": managed,
 	}).ParseFS(assets, "ui/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("gatteweb: templates: %w", err)
@@ -271,6 +272,14 @@ func showTime(t time.Time) string {
 		return "-"
 	}
 	return t.UTC().Format(timeLayout)
+}
+
+// managed says whether Gatte runs the backend's process itself (an oci
+// container or a stdio child) or merely dials an endpoint it does not run (a
+// remote MCP server or an HTTP/REST API). The console labels the two so an
+// operator sees which backends live inside the gateway's trust boundary.
+func managed(transport string) bool {
+	return transport == "oci" || transport == "stdio"
 }
 
 func dash(s string) string {

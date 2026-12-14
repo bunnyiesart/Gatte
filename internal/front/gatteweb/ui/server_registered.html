@@ -5,11 +5,11 @@
 <div class="head">
   <h1 class="mono-title">{{vis .Name}}</h1>
   {{if eq .Transport "oci"}}
-  <p class="sub">Container · <span class="badge pending">{{template "dot"}}Config not approved</span></p>
+  <p class="sub">Container <span class="muted">Gatte-managed</span> · <span class="badge pending">{{template "dot"}}Config not approved</span></p>
   {{else if eq .Transport "remote"}}
-  <p class="sub">Remote MCP · <span class="badge pending">{{template "dot"}}Config not approved</span></p>
+  <p class="sub">Remote MCP <span class="muted">dialed</span> · <span class="badge pending">{{template "dot"}}Config not approved</span></p>
   {{else}}
-  <p class="sub">REST API · <span class="badge pending">{{template "dot"}}Config not approved</span></p>
+  <p class="sub">REST API <span class="muted">dialed</span> · <span class="badge pending">{{template "dot"}}Config not approved</span></p>
   {{end}}
 </div>
 

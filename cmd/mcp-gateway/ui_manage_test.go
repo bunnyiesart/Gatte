@@ -317,7 +317,7 @@ func TestUIManage_RegisterWritesTheKeyAndShowsTheReport(t *testing.T) {
 	if got.code != http.StatusOK {
 		t.Fatalf("register: %d\n%s", got.code, got.body)
 	}
-	for _, want := range []string{"REST API ·", "1 safe · 1 sensitive", "report", "Sensitive", "Safe", "derived from the document",
+	for _, want := range []string{"REST API", "dialed", "1 safe · 1 sensitive", "report", "Sensitive", "Safe", "derived from the document",
 		"X-API-Key", "IOC_KEY", "Config not approved", "Approve the configuration of ioc", "Approve configuration", m.s.session + "/servers/ioc"} {
 		if !got.has(want) {
 			t.Errorf("the register report lacks %q", want)
@@ -380,7 +380,7 @@ func TestUIManage_UploadingTheDocumentWorksAndStillNeedsTheFormToken(t *testing.
 	}
 	fields["csrf"] = m.s.csrf
 	got := m.postMultipart(t, "/servers", fields, "openapi.json", restSpecJSON)
-	if got.code != http.StatusOK || !got.has("REST API ·") || !got.has("report") {
+	if got.code != http.StatusOK || !got.has("REST API") || !got.has("dialed") || !got.has("report") {
 		t.Fatalf("a multipart register with the file: %d\n%s", got.code, got.body)
 	}
 	if _, err := m.e.upstreams().Get(context.Background(), "ioc"); err != nil {
@@ -943,7 +943,7 @@ func TestUIManage_TheContainerFormRegistersAndDoesNotSign(t *testing.T) {
 	if got.code != http.StatusOK {
 		t.Fatalf("register: %d\n%s", got.code, got.body)
 	}
-	for _, want := range []string{"Container ·", ociTestImage, "slirp4netns", "INTEL_KEY", "OTHER_KEY", "Config not approved", "Approve the configuration of intel", "Approve configuration"} {
+	for _, want := range []string{"Container", "Gatte-managed", ociTestImage, "slirp4netns", "INTEL_KEY", "OTHER_KEY", "Config not approved", "Approve the configuration of intel", "Approve configuration"} {
 		if !got.has(want) {
 			t.Errorf("the register result lacks %q", want)
 		}
@@ -1019,7 +1019,7 @@ func TestUIManage_TheRemoteFormRegistersAndDoesNotSign(t *testing.T) {
 	if got.code != http.StatusOK {
 		t.Fatalf("register: %d\n%s", got.code, got.body)
 	}
-	for _, want := range []string{"Remote MCP ·", "https://mcp.vendor.example/mcp", "streamable", "X-Api-Key", "VENDOR_TOKEN",
+	for _, want := range []string{"Remote MCP", "dialed", "https://mcp.vendor.example/mcp", "streamable", "X-Api-Key", "VENDOR_TOKEN",
 		"Config not approved", "Approve the configuration of vendor", "Approve configuration"} {
 		if !got.has(want) {
 			t.Errorf("the register result lacks %q", want)

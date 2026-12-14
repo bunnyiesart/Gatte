@@ -13,7 +13,7 @@
         <tr><td class="mono t-title">mcp-gateway tool</td><td class="t-sub">List, review, approve, revoke or clear tools.</td></tr>
         <tr><td class="mono t-title">mcp-gateway sign</td><td class="t-sub">Approve a backend's configuration.</td></tr>
         <tr><td class="mono t-title">mcp-gateway audit</td><td class="t-sub">Read or verify the audit trail.</td></tr>
-        <tr><td class="mono t-title">mcp-gateway quota</td><td class="t-sub">Show the limits and what each analyst has spent.</td></tr>
+        <tr><td class="mono t-title">mcp-gateway quota</td><td class="t-sub">Show declared limits (quota list) and what each analyst has spent (quota usage). Usage is CLI-only; there is no quota page.</td></tr>
         <tr><td class="mono t-title">mcp-gateway access</td><td class="t-sub">Block or unblock one analyst, or list who is blocked.</td></tr>
         <tr><td class="mono t-title">mcp-gateway maintenance</td><td class="t-sub">Announce maintenance of the whole gateway, or list it.</td></tr>
         <tr><td class="mono t-title">mcp-gateway reload</td><td class="t-sub">Apply roles, groups and quota to the running gateway.</td></tr>
@@ -37,7 +37,10 @@
     <div><dt>Tool changed</dt><dd>A tool's definition changed after approval. Not served until reviewed again.</dd></div>
     <div><dt>Safe tool</dt><dd>Only reads. Served once approved, to roles that grant it.</dd></div>
     <div><dt>Sensitive tool</dt><dd>Can act. Served once approved and cleared, to a non_read role that names it.</dd></div>
-    <div><dt>non_read</dt><dd>A role that may hold sensitive tools. Turned on by itself, never by a grant.</dd></div>
+    <div><dt>Role</dt><dd>A named set of tools a caller may reach. A caller's IdP groups decide which roles they hold, and a caller may hold several -- the tools add up. There is no "profile": the per-backend grant form below is part of a role, not a separate thing.</dd></div>
+    <div><dt>Grant</dt><dd>The per-backend form of a role, written as [role.grants] in the roles file: one line names a backend and the tools on it (or * for all of that backend's approved tools). Same role, shorter to write. The role page marks a tool reached this way "Granted", and "Granted by *" when a wildcard reaches it.</dd></div>
+    <div><dt>Quota</dt><dd>A per-analyst limit on calls that spend a third-party account (e.g. a VirusTotal lookup), enforced on every call. It has no console page by design -- the operator reads usage with `mcp-gateway quota usage` and the declared limits with `mcp-gateway quota list`. An analyst sees their own standing through gatte.status.</dd></div>
+    <div><dt>non_read</dt><dd>A role marking that lets the role hold sensitive (acting) tools. Set on the role itself; a grant (above) never turns it on.</dd></div>
     <div><dt>Clear</dt><dd>Serves an approved sensitive tool. Approval alone does not.</dd></div>
     <div><dt>Disable</dt><dd>Stops new sign-ins. A session already open goes on: offboard to cut it off.</dd></div>
     <div><dt>Roles file</dt><dd>Where role edits are written. Not applied until you reload.</dd></div>

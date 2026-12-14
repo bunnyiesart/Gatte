@@ -101,6 +101,8 @@ func TestRolePage_ToolsAsCheckboxesByServer(t *testing.T) {
 		"/users/roles/non-read", "Turn off",
 		// The caption states the sensitive-tool path up front, before a refusal.
 		"A sensitive tool is granted by ticking it and turning non_read on",
+		// And points at Help, where the vocabulary is defined.
+		"See Help for what role, grant and non_read mean.",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the role page is missing %q", want)

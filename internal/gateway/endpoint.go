@@ -21,6 +21,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/access"
 	"github.com/bunnyiesart/Gatte/internal/audit"
 	"github.com/bunnyiesart/Gatte/internal/health"
+	"github.com/bunnyiesart/Gatte/internal/holds"
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
 	"github.com/bunnyiesart/Gatte/internal/quota"
 	"github.com/bunnyiesart/Gatte/internal/registry"
@@ -511,6 +512,35 @@ type Config struct {
 	// above it cannot be switched off from here.
 	MaxConcurrentCallsPerAnalyst int
 
+	// HeldTools is the operator's opt-in set of namespaced tool names that
+	// are held for per-call approval (design/adr/0066 Decisão 2). Optional;
+	// empty (the default) holds nothing, so the control changes no path
+	// until a tool is named. A name here is held only when it is also
+	// sensitive -- a safe tool in this list is never parked.
+	HeldTools []string
+
+	// HoldTimeout is the deadline a parked call waits for an operator
+	// before it fails closed (design/adr/0066 Decisão 3). Optional; zero or
+	// negative selects DefaultHoldTimeout, so like the ceilings above it
+	// cannot be switched off from here.
+	HoldTimeout time.Duration
+
+	// MaxPendingHoldsPerAnalyst bounds how many sensitive calls one analyst
+	// may have parked at once (design/adr/0066 Decisão 6). Optional; zero or
+	// negative selects DefaultMaxPendingHoldsPerAnalyst.
+	MaxPendingHoldsPerAnalyst int
+
+	// HoldsStore is the durable mirror of the pending-hold registry
+	// (design/adr/0066 Decisão 4). Optional: nil keeps the queue in memory
+	// only. A write failure is logged and changes nothing the registry
+	// decided.
+	HoldsStore holds.Store
+
+	// After is the hold deadline's timer source (design/adr/0066). Optional;
+	// defaults to time.After. Injected so a test fires the deadline
+	// deterministically, the same seam as Now.
+	After func(time.Duration) <-chan time.Time
+
 	// Now supplies the timestamp for audit records and quarantine
 	// observations. Optional; defaults to time.Now. Injected rather than
 	// called directly so tests need no clock dependency, matching how
@@ -578,8 +608,25 @@ type Gateway struct {
 	// slots is the per-subject concurrency cap (ADR-0035), always
 	// positive by the same rule.
 	slots *callSlots
-	now   func() time.Time
-	log   *slog.Logger
+
+	// Per-call hold-and-approve (design/adr/0066). holds is the live
+	// registry a sensitive, opted-in call parks in at step 5½; holdsStore
+	// is its durable mirror (nil = in-memory only); heldTools is the
+	// operator's opt-in set of namespaced tool names, default-empty so the
+	// control holds nothing until a tool is named; holdTimeout is the
+	// deadline a parked call fails closed at, always positive by the same
+	// rule as the two ceilings above.
+	holds       *holds.Registry
+	holdsStore  holds.Store
+	heldTools   map[string]bool
+	holdTimeout time.Duration
+	// after is the only source of the hold deadline's firing, injected so a
+	// test fires it deterministically (mirrors the now seam). Defaults to
+	// time.After.
+	after func(time.Duration) <-chan time.Time
+
+	now func() time.Time
+	log *slog.Logger
 
 	// refreshMu serializes Connect against Refresh. It is not the same lock
 	// as mu, and it guards a different thing: mu protects the table for the
@@ -845,6 +892,27 @@ func New(cfg Config) (*Gateway, error) {
 	if maxConcurrent <= 0 {
 		maxConcurrent = DefaultMaxConcurrentCallsPerAnalyst
 	}
+	// The hold deadline resolves to its default rather than "no deadline",
+	// the same no-off-switch rule the ceilings above follow: a held call
+	// with no finite deadline would never return its call slot on silence,
+	// which Decisão 3/6 forbid. The config layer refuses zero or negative
+	// before it reaches here; this is the composition root's own floor.
+	holdTimeout := cfg.HoldTimeout
+	if holdTimeout <= 0 {
+		holdTimeout = DefaultHoldTimeout
+	}
+	maxPending := cfg.MaxPendingHoldsPerAnalyst
+	if maxPending <= 0 {
+		maxPending = DefaultMaxPendingHoldsPerAnalyst
+	}
+	after := cfg.After
+	if after == nil {
+		after = time.After
+	}
+	heldTools := make(map[string]bool, len(cfg.HeldTools))
+	for _, t := range cfg.HeldTools {
+		heldTools[t] = true
+	}
 
 	// The key for the credential digests (see the credKey field). Read
 	// from crypto/rand and never stored: a failure here is fatal to
@@ -885,6 +953,11 @@ func New(cfg Config) (*Gateway, error) {
 		maxResultBytes: maxResultBytes,
 		callTimeout:    callTimeout,
 		slots:          newCallSlots(maxConcurrent),
+		holds:          holds.NewRegistry(maxPending),
+		holdsStore:     cfg.HoldsStore,
+		heldTools:      heldTools,
+		holdTimeout:    holdTimeout,
+		after:          after,
 		now:            now,
 		log:            logger,
 		conns:          map[string]Upstream{},
@@ -2031,7 +2104,7 @@ func (g *Gateway) ListTools(ctx context.Context, id access.Identity) ([]ToolDef,
 		if err := policy.Authorize(id, name); err != nil {
 			continue
 		}
-		switch err := g.admit(ctx, policy, id, name, rt); {
+		switch _, err := g.admit(ctx, policy, id, name, rt); {
 		case err == nil:
 			out = append(out, ToolDef{
 				Name:        name,
@@ -2235,7 +2308,8 @@ func (g *Gateway) Dispatch(ctx context.Context, c Caller, namespacedTool string,
 		return Result{}, err
 	}
 
-	if err := g.admit(ctx, ctl.policy, c.Identity, namespacedTool, rt); err != nil {
+	sensitive, err := g.admit(ctx, ctl.policy, c.Identity, namespacedTool, rt)
+	if err != nil {
 		switch {
 		case errors.Is(err, ErrSensitiveNotGranted):
 			// The class gate (ADR-0048 Decisão 5). The caller is told
@@ -2338,6 +2412,23 @@ func (g *Gateway) Dispatch(ctx context.Context, c Caller, namespacedTool string,
 		return Result{}, err
 	}
 	dispatched = true
+
+	// Step 5½ (design/adr/0066): the per-call hold. Strictly between the
+	// `allowed` record above and the forward below -- the only egress
+	// point -- and only for a sensitive tool the operator opted in to
+	// holding. hold blocks until an operator approves (returns nil, and the
+	// call falls through to the forward), denies, the deadline passes, or
+	// the caller's context ends (each returns a typed refusal). Everything
+	// not held goes straight to the call, unchanged.
+	if sensitive && g.heldTools[namespacedTool] {
+		reacquire, herr := g.hold(ctx, c, namespacedTool, rt.route.upstream, args, release)
+		if herr != nil {
+			return Result{}, herr
+		}
+		// On approval the slot was taken back for the forward; hold it to
+		// the end of Dispatch, as the step-4 slot would have been.
+		defer reacquire()
+	}
 
 	// The gateway's own ceiling on one call (ADR-0025), derived from the
 	// caller's context so a client that disconnects still cuts its call
@@ -2879,30 +2970,35 @@ func (g *Gateway) Close() error {
 // A route with no quarantine entry is treated as not approved rather than
 // as an error: it means discovery and the store have diverged, and the
 // fail-closed reading of "no record of approval" is "not approved."
-func (g *Gateway) admit(ctx context.Context, policy *access.Policy, id access.Identity, name string, rt routedTool) error {
+// admit runs the quarantine gate and the class gate, and reports whether
+// the call is sensitive (ADR-0048). The sensitive bool is surfaced to the
+// caller -- rather than recomputed -- so the per-call hold (ADR-0066) can
+// decide whether to park the call without a second quarantine.Get. It is
+// meaningful only when err is nil; a refused call is never held.
+func (g *Gateway) admit(ctx context.Context, policy *access.Policy, id access.Identity, name string, rt routedTool) (sensitive bool, err error) {
 	r := rt.route
 	t, err := g.quarantine.Get(ctx, r.upstream, r.originalName)
 	if err != nil {
 		if errors.Is(err, quarantine.ErrNotFound) {
-			return fmt.Errorf("%w: %s: no quarantine entry", ErrToolQuarantined, r)
+			return false, fmt.Errorf("%w: %s: no quarantine entry", ErrToolQuarantined, r)
 		}
-		return fmt.Errorf("%w: %s: %w", ErrQuarantineUnavailable, r, err)
+		return false, fmt.Errorf("%w: %s: %w", ErrQuarantineUnavailable, r, err)
 	}
-	sensitive := t.Class != quarantine.ClassSafe || rt.def.SecurityClass != quarantine.ClassSafe
+	sensitive = t.Class != quarantine.ClassSafe || rt.def.SecurityClass != quarantine.ClassSafe
 	if !t.Usable() && !(sensitive && t.ApprovedAsAdvertised()) {
-		return fmt.Errorf("%w: %s", ErrToolQuarantined, r)
+		return sensitive, fmt.Errorf("%w: %s", ErrToolQuarantined, r)
 	}
 	if sensitive {
 		if err := policy.AuthorizeNonRead(id, name); err != nil {
 			// Both sentinels, so the trail can name the gate and the
 			// boundary still sees one forbidden class (httpapi.classify).
-			return fmt.Errorf("%w: %w", ErrSensitiveNotGranted, err)
+			return sensitive, fmt.Errorf("%w: %w", ErrSensitiveNotGranted, err)
 		}
 	}
 	if !t.Usable() {
-		return fmt.Errorf("%w: %s", ErrToolQuarantined, r)
+		return sensitive, fmt.Errorf("%w: %s", ErrToolQuarantined, r)
 	}
-	return nil
+	return sensitive, nil
 }
 
 // verifyEntry checks a registry entry against its stored Ed25519

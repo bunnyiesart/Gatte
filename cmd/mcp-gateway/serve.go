@@ -31,6 +31,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/gateway"
 	"github.com/bunnyiesart/Gatte/internal/gateway/httpapi"
 	healthsqlite "github.com/bunnyiesart/Gatte/internal/health/sqlite"
+	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
 	quarantinesqlite "github.com/bunnyiesart/Gatte/internal/quarantine/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/quota"
@@ -318,6 +319,14 @@ func buildServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (
 	}
 	stack.closers = append(stack.closers, func() { _ = db.Close() })
 
+	// Per-call holds are live only while the goroutine that parked each one
+	// is blocked on it (design/adr/0066). A row left by a dead process can
+	// never be resolved, so the mirror starts empty and in step with the
+	// fresh in-memory registry.
+	if err := holdssqlite.ClearStale(db); err != nil {
+		return fail(fmt.Errorf("pending holds: %w", err))
+	}
+
 	reg := registrysqlite.New(db)
 	quar := quarantinesqlite.New(db)
 	sigs := signersqlite.New(db)
@@ -498,7 +507,16 @@ func buildServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (
 		// The per-analyst concurrency cap (ADR-0035), explicit for the same
 		// reason.
 		MaxConcurrentCallsPerAnalyst: cfg.Response.MaxConcurrentCallsOrDefault(),
-		Logger:                       logger,
+		// The per-call hold-and-approve interceptor (design/adr/0066). The
+		// opt-in list and the timers come from reviewed TOML; the mirror is
+		// the same file. Empty held_tools holds nothing, so an installation
+		// that configures no hold behaves exactly as before.
+		HeldTools:                 cfg.Hold.Tools,
+		HoldTimeout:               cfg.Hold.HoldTimeoutOrDefault(),
+		MaxPendingHoldsPerAnalyst: cfg.Hold.MaxPendingOrDefault(),
+		HoldsStore:                holdssqlite.New(db),
+		After:                     time.After,
+		Logger:                    logger,
 		// Backend health and planned maintenance (design/adr/0041): the
 		// Gateway reads maintenance per call and writes what it observes,
 		// over the same file the management backend reads it from.

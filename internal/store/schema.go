@@ -49,7 +49,12 @@ import (
 // the http transport's signed per-backend allowlist of private CIDRs the REST
 // egress guard may reach. A guarded ALTER defaulting to '[]', which is what
 // every other transport and every public http entry holds.
-const SchemaVersion = 5
+//
+// 6 (ADR-0066, BLU-264): the pending_holds table, the durable mirror of the
+// per-call hold-and-approve registry. A new CREATE TABLE IF NOT EXISTS, so a
+// version-5 file gains an empty table at the next start; it carries only a
+// hash of a held call's arguments, never the plaintext body.
+const SchemaVersion = 6
 
 // ErrSchemaTooNew means the file was written by a binary that knows a
 // newer schema than this one.

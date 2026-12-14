@@ -63,6 +63,7 @@ type Config struct {
 	Signer     Signer     `toml:"signer"`
 	Quarantine Quarantine `toml:"quarantine"`
 	Response   Response   `toml:"response"`
+	Hold       Hold       `toml:"hold"`
 	Audit      Audit      `toml:"audit"`
 	Quota      Quota      `toml:"quota"`
 	Telemetry  Telemetry  `toml:"telemetry"`
@@ -412,6 +413,60 @@ func (r Response) MaxResultBytes() int64 {
 		return gateway.DefaultMaxResultBytes
 	}
 	return *r.MaxBytes
+}
+
+// Hold configures the per-call hold-and-approve interceptor
+// (design/adr/0066). The opt-in list and the timers live here, in reviewed
+// TOML, rather than in the database, for the reason roles and quota limits
+// do: a control that an UPDATE could widen with no diff and no review is
+// the arrangement this project writes ADRs to avoid.
+type Hold struct {
+	// Tools are the namespaced tool names held for per-call approval
+	// (Decisão 2). Empty (the default) holds nothing: turning the hold on
+	// for a tool is a deliberate act, like clearing a sensitive tool is. A
+	// name here is held only when the tool is also sensitive; a safe tool
+	// listed here is never parked.
+	Tools []string `toml:"held_tools"`
+
+	// Timeout is how long a parked call waits for an operator before it
+	// fails closed (Decisão 3). Distinct from response.call_timeout: that
+	// is the backend's ceiling, this is the human's.
+	//
+	// A pointer with no off switch, for the reasons response.call_timeout
+	// gives: zero cannot be told from unset, and a deadline that can be
+	// switched off is one that stays off -- and a held call with no finite
+	// deadline never returns its concurrency slot on silence (Decisão 6).
+	Timeout *time.Duration `toml:"timeout"`
+
+	// MaxPendingPerAnalyst bounds how many sensitive calls one analyst may
+	// have parked at once (Decisão 6). A pointer with no off switch, for
+	// the same reason.
+	MaxPendingPerAnalyst *int `toml:"max_pending_per_analyst"`
+}
+
+// MinHoldTimeout is the shortest hold deadline the file may ask for. Same
+// job as MinCallTimeout, same class of mistake: TOML reads a bare integer
+// as NANOSECONDS, so `timeout = 300` is 300ns and expires every held call
+// before an operator can see it.
+const MinHoldTimeout = time.Second
+
+// HoldTimeoutOrDefault reports the hold deadline, resolving the unset case.
+// Validate has already refused zero and negative.
+func (h Hold) HoldTimeoutOrDefault() time.Duration {
+	if h.Timeout == nil {
+		return gateway.DefaultHoldTimeout
+	}
+	return *h.Timeout
+}
+
+// MaxPendingOrDefault reports the per-analyst pending-hold budget,
+// resolving the unset case. Validate has already refused zero and
+// negative.
+func (h Hold) MaxPendingOrDefault() int {
+	if h.MaxPendingPerAnalyst == nil {
+		return gateway.DefaultMaxPendingHoldsPerAnalyst
+	}
+	return *h.MaxPendingPerAnalyst
 }
 
 // Audit configures what happens to the Audit Trail beyond the SQLite
@@ -1058,6 +1113,30 @@ func (c *Config) Validate() error {
 				"that disables the per-analyst concurrency cap (design/adr/0035). Without it one looping agent "+
 				"or stolen token holds the shared backends for every other analyst. If real work needs more "+
 				"parallel calls, raise it (response.max_concurrent_calls_per_analyst = 8)",
+		))
+	}
+
+	if c.Hold.Timeout != nil {
+		switch d := *c.Hold.Timeout; {
+		case d <= 0:
+			errs = append(errs, errors.New(
+				"hold.timeout: must be positive -- there is deliberately no value that disables the "+
+					"per-call hold deadline (design/adr/0066). A held call with no finite deadline never "+
+					`returns its concurrency slot on silence. If operators need longer to decide, raise it (hold.timeout = "10m")`,
+			))
+		case d < MinHoldTimeout:
+			errs = append(errs, fmt.Errorf(
+				"hold.timeout: %s is below the %s minimum (MinHoldTimeout) -- TOML reads a bare "+
+					`integer as nanoseconds, so write a duration string (hold.timeout = "5m")`,
+				d, MinHoldTimeout,
+			))
+		}
+	}
+	if n := c.Hold.MaxPendingPerAnalyst; n != nil && *n <= 0 {
+		errs = append(errs, errors.New(
+			"hold.max_pending_per_analyst: must be positive -- there is deliberately no value that "+
+				"disables the per-analyst pending-hold budget (design/adr/0066). If analysts need more "+
+				"calls held at once, raise it (hold.max_pending_per_analyst = 4)",
 		))
 	}
 

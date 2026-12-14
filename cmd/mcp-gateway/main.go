@@ -50,6 +50,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/config"
 	controlsqlite "github.com/bunnyiesart/Gatte/internal/control/sqlite"
 	healthsqlite "github.com/bunnyiesart/Gatte/internal/health/sqlite"
+	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
 	quarantinesqlite "github.com/bunnyiesart/Gatte/internal/quarantine/sqlite"
 	quotasqlite "github.com/bunnyiesart/Gatte/internal/quota/sqlite"
 	registrysqlite "github.com/bunnyiesart/Gatte/internal/registry/sqlite"
@@ -199,6 +200,7 @@ func openStorePath(dbPath string) (*sql.DB, error) {
 		"blocked subjects":  accesssqlite.Migrate,
 		"backend health":    healthsqlite.Migrate,
 		"serve requests":    controlsqlite.Migrate,
+		"pending holds":     holdssqlite.Migrate,
 	} {
 		if err := migrate(db); err != nil {
 			db.Close()

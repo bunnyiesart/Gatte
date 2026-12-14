@@ -19,6 +19,11 @@ const CodeServeNotRunning = "serve_not_running"
 const (
 	ServeKindReload = "reload"
 	ServeKindRedial = "redial"
+	// ServeKindHoldApprove and ServeKindHoldDeny are an operator's decision
+	// on a parked sensitive call, carried through the same serve-control path
+	// as reload and redial (design/adr/0066).
+	ServeKindHoldApprove = "hold_approve"
+	ServeKindHoldDeny    = "hold_deny"
 )
 
 // States of a ServeRequest.

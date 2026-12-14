@@ -19,6 +19,7 @@
 //	access block|unblock|list per-analyst kill switch
 //	maintenance on|off|list   planned maintenance (upstream maintenance for one backend)
 //	reload                    apply the reloadable configuration to the running serve
+//	hold list|approve|deny    per-call hold-and-approve queue
 //	admin                     the management API, over a UNIX socket
 //	ui                        the web console (not in a -tags nofront build)
 //	check                     offline checks of the configuration and the host's files
@@ -103,6 +104,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return cmdMaintenance(rest, stdout, stderr)
 	case "reload":
 		return cmdReload(rest, stdout, stderr)
+	case "hold":
+		return cmdHold(rest, stdout, stderr)
 	case "admin":
 		return cmdAdmin(rest, stdin, stdout, stderr)
 	case "ui":
@@ -144,6 +147,7 @@ Commands:
   access       Block or unblock one analyst at once, or list who is blocked.
   maintenance  Announce planned maintenance of the whole gateway, or list it.
   reload       Apply [[role]], [group_to_role] and [quota] to the running gateway.
+  hold         List sensitive calls held for a decision, or approve or deny one.
   admin        Serve the management API on a UNIX socket (for the fronts).
   ui           Serve the operator console as a web page on loopback.
   tui          Draw the operator console in this terminal.

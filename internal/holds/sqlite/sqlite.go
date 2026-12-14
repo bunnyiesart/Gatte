@@ -113,12 +113,18 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-// List is every row, newest deadline last, for an offline `hold list`. It
-// is not on the holds.Store port the gateway holds -- only the operator
-// read path uses it.
+// List is every still-pending row, newest deadline last, for an offline
+// `hold list`. It is not on the holds.Store port the gateway holds -- only
+// the operator read path uses it.
+//
+// The mirror keeps a decided hold's row (SetState, not Delete) until the
+// next boot's ClearStale, so the queue filters on state = pending here: a
+// denied or expired row is no longer in the queue, even though it lingers
+// in the table.
 func (s *Store) List(ctx context.Context) ([]holds.View, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, analyst, tool, upstream, args_hash, created_at, deadline FROM pending_holds ORDER BY deadline`)
+		`SELECT id, analyst, tool, upstream, args_hash, created_at, deadline FROM pending_holds WHERE state = ? ORDER BY deadline`,
+		holds.StatePending)
 	if err != nil {
 		return nil, fmt.Errorf("holds/sqlite: list: %w", err)
 	}

@@ -1,0 +1,41 @@
+{{template "top" .}}
+{{$csrf := .CSRF}}{{$base := .Base}}
+{{with .Data}}
+<div class="head">
+  <h1>Holds</h1>
+</div>
+<p class="sub">Sensitive calls parked for a decision (ADR-0066). Each is refused if it is not approved before its deadline.</p>
+
+<section>
+  {{if .Holds}}
+  <div class="group">
+    {{range .Holds}}
+    <details class="hold">
+      <summary>
+        <span class="t-title"><b>{{vis .Subject}}</b> · <span class="mono">{{vis .Tool}}</span></span>
+        <span class="badge {{if .Soon}}danger{{else}}pending{{end}}">{{template "dot"}}expires {{.Expires}}</span>
+      </summary>
+      <dl class="kv">
+        <dt>Upstream</dt><dd class="mono">{{vis .Upstream}}</dd>
+        <dt>Args hash</dt><dd class="mono">{{short .ArgsHash}}</dd>
+        <dt>Full id</dt><dd class="mono">{{vis .ID}}</dd>
+        <dt>Created</dt><dd>{{time .Created}}</dd>
+        <dt>Deadline</dt><dd>{{time .Deadline}}</dd>
+      </dl>
+      {{if $.Data.CanDecide}}
+      <div class="form-end"><span class="btn-pair">
+        <form method="post" action="{{$base}}/holds/{{.ID}}/approve"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn primary">Approve</button></form>
+        <form method="post" action="{{$base}}/holds/{{.ID}}/deny"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn destructive">Deny</button></form>
+      </span></div>
+      {{else}}
+      <p class="caption">This console cannot decide holds (the serving process is not reachable from here); use <code>mcp-gateway hold approve</code>.</p>
+      {{end}}
+    </details>
+    {{end}}
+  </div>
+  {{else if not $.Error}}
+  <div class="group empty-state"><p>No sensitive call is awaiting a decision.</p></div>
+  {{end}}
+</section>
+{{end}}
+{{template "bottom" .}}

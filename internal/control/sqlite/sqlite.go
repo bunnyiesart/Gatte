@@ -107,14 +107,28 @@ func (s *Store) Process(ctx context.Context) (control.Process, error) {
 
 // Submit files a pending request and returns its id.
 func (s *Store) Submit(ctx context.Context, r control.Request) (int64, error) {
-	switch {
-	case r.Kind != control.KindReload && r.Kind != control.KindRedial:
+	switch r.Kind {
+	// reload, redial, hold_approve and hold_deny are the known set
+	// (design/adr/0044, 0066); any other kind is refused here, before a row
+	// is written, so a request serve could not act on never enters the table.
+	case control.KindReload:
+		if r.Target != "" {
+			return 0, fmt.Errorf("%w: a reload names no backend", control.ErrInvalid)
+		}
+	case control.KindRedial:
+		if r.Target == "" {
+			return 0, fmt.Errorf("%w: a redial names its backend", control.ErrInvalid)
+		}
+	case control.KindHoldApprove, control.KindHoldDeny:
+		// The target is the hold id, not a backend: a hold decision names
+		// its hold (design/adr/0066).
+		if r.Target == "" {
+			return 0, fmt.Errorf("%w: a hold decision names its hold", control.ErrInvalid)
+		}
+	default:
 		return 0, fmt.Errorf("%w: kind %q", control.ErrInvalid, r.Kind)
-	case r.Kind == control.KindRedial && r.Target == "":
-		return 0, fmt.Errorf("%w: a redial names its backend", control.ErrInvalid)
-	case r.Kind == control.KindReload && r.Target != "":
-		return 0, fmt.Errorf("%w: a reload names no backend", control.ErrInvalid)
-	case r.Actor == "" || r.RequestedAt.IsZero():
+	}
+	if r.Actor == "" || r.RequestedAt.IsZero() {
 		return 0, fmt.Errorf("%w: a request needs its actor and time", control.ErrInvalid)
 	}
 	res, err := s.db.ExecContext(ctx, `

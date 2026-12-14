@@ -55,6 +55,9 @@ func (s *Server) routes() {
 
 	m.HandleFunc("POST /v1/reload", s.reload)
 	m.HandleFunc("GET /v1/serve-requests/{id}", s.serveRequest)
+	m.HandleFunc("GET /v1/holds", s.pendingHolds)
+	m.HandleFunc("POST /v1/holds/{id}/approve", s.approveHold)
+	m.HandleFunc("POST /v1/holds/{id}/deny", s.denyHold)
 	m.HandleFunc("GET /v1/quota", s.quotaHandler)
 
 	m.HandleFunc("GET /v1/people", s.peopleHandler)

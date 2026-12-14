@@ -20,6 +20,7 @@ func (s *Server) seed() {
 		adminapi.FeatureToolClear, adminapi.FeatureServeControl, adminapi.FeatureAuditFilters,
 		adminapi.FeatureBlockUntil, adminapi.FeatureAccountDelete, adminapi.FeatureOffboard,
 		adminapi.FeatureConsoleManages, adminapi.FeatureOCIRegister,
+		adminapi.FeatureHolds,
 	}
 
 	s.definitions = map[string]definition{}
@@ -30,6 +31,7 @@ func (s *Server) seed() {
 	s.seedRolesAndPeople()
 	s.seedAccounts()
 	s.seedQuota()
+	s.seedHolds()
 }
 
 func (s *Server) seedToolsAndUpstreams() {

@@ -11,11 +11,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/bunnyiesart/Gatte/internal/access"
 	"github.com/bunnyiesart/Gatte/internal/audit"
+	"github.com/bunnyiesart/Gatte/internal/holds"
 )
 
 type holdOpts struct {
@@ -23,6 +25,9 @@ type holdOpts struct {
 	timeout       time.Duration
 	maxPending    int
 	maxConcurrent int
+	// holdsStore, when set, is the mirror the gateway reflects pending holds
+	// into, so a test can assert the row is inserted and deleted.
+	holdsStore holds.Store
 }
 
 // newHoldHarness builds a gateway that holds edr.isolate_host (sensitive,
@@ -42,6 +47,7 @@ func newHoldHarness(t *testing.T, o holdOpts) *harness {
 	h.cfg.MaxPendingHoldsPerAnalyst = o.maxPending
 	h.cfg.MaxConcurrentCallsPerAnalyst = o.maxConcurrent
 	h.cfg.After = o.after
+	h.cfg.HoldsStore = o.holdsStore
 	h.restart()
 
 	h.register("edr")
@@ -269,6 +275,139 @@ func TestHold_PendingHoldsAreBoundedByTheirBudget(t *testing.T) {
 	if calls := h.dialer.upstream("edr").callLog(); len(calls) != 0 {
 		t.Fatalf("a budget-refused call reached the upstream: %+v", calls)
 	}
+}
+
+// fakeHoldsStore is an in-memory holds.Store that records the state of every
+// mirrored hold, so a test can assert the row was inserted and then deleted.
+type fakeHoldsStore struct {
+	mu   sync.Mutex
+	rows map[string]string // id -> state; absent once deleted
+}
+
+func newFakeHoldsStore() *fakeHoldsStore { return &fakeHoldsStore{rows: map[string]string{}} }
+
+func (f *fakeHoldsStore) Insert(_ context.Context, h *holds.Hold) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows[h.ID] = holds.StatePending
+	return nil
+}
+
+func (f *fakeHoldsStore) SetState(_ context.Context, id, state string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rows[id] = state
+	return nil
+}
+
+func (f *fakeHoldsStore) Delete(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.rows, id)
+	return nil
+}
+
+func (f *fakeHoldsStore) has(id string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.rows[id]
+	return ok
+}
+
+// (f) the caller hangs up while held: the error unwraps to context.Canceled
+// (not a timeout), the mirror row is dropped, the per-subject budget is freed,
+// and the trail carries the distinct 'hold caller canceled' reason (nit 1).
+func TestHold_CallerCancelWhileHeld(t *testing.T) {
+	mirror := newFakeHoldsStore()
+	h := newHoldHarness(t, holdOpts{holdsStore: mirror})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := h.dispatchAsync(ctx, "edr.isolate_host")
+	h.waitPending(1)
+	id := h.gw.PendingHolds()[0].ID
+	if !mirror.has(id) {
+		t.Fatalf("the held call is not in the mirror: %+v", mirror.rows)
+	}
+
+	cancel() // the caller hangs up while the call is parked
+
+	got := <-done
+	if !errors.Is(got.err, context.Canceled) {
+		t.Fatalf("Dispatch after caller cancel = %v, want it to unwrap to context.Canceled", got.err)
+	}
+	if mirror.has(id) {
+		t.Fatalf("the mirror still holds the canceled call: %+v", mirror.rows)
+	}
+	if n := len(h.gw.PendingHolds()); n != 0 {
+		t.Fatalf("pending holds = %d after cancel, want the budget freed", n)
+	}
+	if calls := h.dialer.upstream("edr").callLog(); len(calls) != 0 {
+		t.Fatalf("a canceled held call reached the upstream: %+v", calls)
+	}
+	rows := h.auditRows()
+	if !hasRow(rows, audit.OutcomeDenied, reasonHoldCanceled, analyst.Subject) {
+		t.Fatalf("no 'hold caller canceled' row; a cancel must not read as a timeout: %+v", rows)
+	}
+	if hasRow(rows, audit.OutcomeDenied, reasonHoldTimedOut, analyst.Subject) {
+		t.Fatalf("a caller cancel was recorded as a timeout: %+v", rows)
+	}
+}
+
+// (g) the hold is approved but the call slot cannot be reacquired, because a
+// routine read on the same subject took the only slot while it was parked
+// (ADR-0066 Decisão 6, holds.go lines 152-156). The approval is a real
+// decision -- the 'hold approved' row is written -- and then the call is
+// refused with the concurrency limit, with its own refusal row; it never
+// reaches the upstream.
+func TestHold_ApprovedButSlotReacquireFails(t *testing.T) {
+	h := newHoldHarness(t, holdOpts{maxConcurrent: 1})
+	// The routine read records its call and then blocks on its context, so a
+	// poll of its call log proves it holds the subject's only slot.
+	read := h.dialer.upstream("threatintel")
+	read.mu.Lock()
+	read.waitForCtx = true
+	read.mu.Unlock()
+
+	hctx, hcancel := context.WithCancel(context.Background())
+	defer hcancel()
+	held := h.dispatchAsync(hctx, "edr.isolate_host")
+	h.waitPending(1)
+
+	// Occupy the subject's only slot with a parked read.
+	readCtx, readCancel := context.WithCancel(context.Background())
+	readDone := h.dispatchAsync(readCtx, "threatintel.lookup_ip")
+	deadline := time.Now().Add(2 * time.Second)
+	for len(read.callLog()) == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if len(read.callLog()) == 0 {
+		t.Fatal("the routine read never acquired the slot")
+	}
+
+	id := h.gw.PendingHolds()[0].ID
+	if err := h.gw.ApproveHold(id, "operator-x"); err != nil {
+		t.Fatalf("ApproveHold: %v", err)
+	}
+
+	got := <-held
+	var limited *ConcurrencyLimitedError
+	if !errors.As(got.err, &limited) {
+		t.Fatalf("Dispatch after an approval that cannot reacquire = %v, want *ConcurrencyLimitedError", got.err)
+	}
+	if calls := h.dialer.upstream("edr").callLog(); len(calls) != 0 {
+		t.Fatalf("the approved-but-refused call reached the upstream: %+v", calls)
+	}
+	rows := h.auditRows()
+	if !hasRow(rows, audit.OutcomeAllowed, reasonHoldApproved, "operator-x") {
+		t.Fatalf("no 'hold approved' row: the approval was a real decision: %+v", rows)
+	}
+	if !hasRow(rows, audit.OutcomeDenied, reasonConcurrencyLimited, analyst.Subject) {
+		t.Fatalf("no concurrency-limited refusal row after the failed reacquire: %+v", rows)
+	}
+
+	// Let the parked read return so the goroutine exits cleanly.
+	readCancel()
+	<-readDone
 }
 
 // hasRow reports whether the trail holds a row with this outcome, reason

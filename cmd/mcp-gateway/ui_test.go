@@ -109,7 +109,7 @@ func TestUI_TheRootAndTheReplacedPagesRedirect(t *testing.T) {
 }
 
 // The header says who is operating (design/adr/0051), as the backend saw them.
-func TestUI_TheHeaderNamesTheOperatorAndTheNavHasTwoTabs(t *testing.T) {
+func TestUI_TheHeaderNamesTheOperatorAndTheNavHasTheTopTabs(t *testing.T) {
 	_, s, cookie := newUITest(t)
 	body := uiDo(s, "GET", "/servers", nil, cookie, nil).Body.String()
 	if !strings.Contains(body, `class="whoami"`) || !strings.Contains(body, uiOperator) {
@@ -117,8 +117,9 @@ func TestUI_TheHeaderNamesTheOperatorAndTheNavHasTwoTabs(t *testing.T) {
 	}
 	nav := body[strings.Index(body, `<nav aria-label="Console">`):]
 	nav = nav[:strings.Index(nav, "</nav>")]
-	if strings.Count(nav, "<a ") != 2 || !strings.Contains(nav, "MCP Servers / APIs") || !strings.Contains(nav, ">Users<") {
-		t.Errorf("the nav is not exactly the two tabs:\n%s", nav)
+	// MCP Servers / APIs, Holds (design/adr/0066) and Users.
+	if strings.Count(nav, "<a ") != 3 || !strings.Contains(nav, "MCP Servers / APIs") || !strings.Contains(nav, ">Holds<") || !strings.Contains(nav, ">Users<") {
+		t.Errorf("the nav is not the expected three tabs:\n%s", nav)
 	}
 }
 

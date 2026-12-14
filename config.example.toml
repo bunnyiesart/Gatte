@@ -722,6 +722,37 @@ max_concurrent_calls_per_analyst = 4
 
 
 # ===========================================================================
+# [catalog] -- ancora(s) de origem opt-in para `catalog import` (ADR-0067)
+# ===========================================================================
+# OPCIONAL, e a secao inteira esta comentada de proposito: vazia (o default,
+# e a realidade de hoje) a verificacao de assinatura de origem das imagens
+# `mcp/` e um no-op best-effort -- o `catalog import` grava "sem assinatura de
+# origem" e PROSSEGUE, seguro pelo pin do digest do indice e pela assinatura
+# Ed25519 do proprio Gatte (`[signer].trusted_keys`, ADR-0010), que e a ancora
+# que de fato segura a entrada.
+#
+# NAO E UM PORTAO. Nao existe `require_signed_mcp`: a medicao de 14 dez 2026
+# (ADR-0067 §Verificacao empirica) mostrou que as imagens `mcp/` nao expoem
+# assinatura cosign verificavel nenhuma, entao exigi-la recusaria TODA imagem
+# real e empurraria o operador a desligar o portao sob pressao -- o anti-padrao
+# que o ADR-0010 §3 existe para evitar. Estes campos ficam prontos, no molde de
+# lista do ADR-0010, para o dia em que a Docker vier a assinar: ai a verificacao
+# best-effort liga contra uma ancora concreta, sem novo ADR.
+#
+# Fixada(s) aqui, no arquivo versionado e revisado, pelo mesmo motivo de
+# `[signer].trusted_keys`: uma ancora guardada ao lado daquilo que ela
+# autentica nao e ancora.
+#
+# [catalog]
+# # Forma A -- keyful: uma ou mais chaves publicas cosign.
+# docker_mcp_cosign_keys      = ["...", "..."]
+# # Forma B -- keyless (Fulcio/Rekor): identidades de certificado e emissor.
+# docker_mcp_cert_identities  = ["^https://github.com/docker/.*$"]
+# docker_mcp_cert_oidc_issuer = "https://token.actions.githubusercontent.com"
+# docker_mcp_require_rekor    = true
+
+
+# ===========================================================================
 # [audit.siem] -- segunda copia da trilha, em JSONL, para o SIEM (ADR-0017)
 # ===========================================================================
 # OPCIONAL, e a secao inteira esta comentada de proposito: sem ela o gateway

@@ -1,0 +1,77 @@
+# Fixture catalog for internal/catalog tests. Shaped like the Docker MCP
+# catalog v3 (a top-level `registry` table keyed by entry name), trimmed to
+# the fields ADR-0067 §2 maps plus a few the importer must ignore. No test
+# reaches the network or skopeo; this file is the whole catalog they see.
+registry:
+
+  # The canonical importable server: type server, fully-qualified mcp/ image
+  # (a TAG, not a digest -- the importer pins the index digest), one secret
+  # and one env name, built from a known upstream commit.
+  time:
+    description: "Time and timezone conversions."
+    title: "Time"
+    type: server
+    image: docker.io/mcp/time:latest
+    source:
+      commit: 1111111111111111111111111111111111111111
+    config:
+      secrets:
+        - name: time.api_key
+          env: TIME_API_KEY
+          example: "xxxxx"
+      env:
+        - name: TIME_TZ_DEFAULT
+          value: "UTC"
+    run:
+      disableNetwork: true
+
+  # A networked server with no secrets: default policy is none, operator
+  # relaxes by hand. Used to check the plain-server mapping.
+  fetch:
+    description: "Fetch a URL."
+    type: server
+    image: docker.io/mcp/fetch:latest
+    source:
+      commit: 2222222222222222222222222222222222222222
+
+  # type remote -> refused, pointed at the ADR-0058 path.
+  notion:
+    description: "Hosted Notion MCP."
+    type: remote
+    image: docker.io/mcp/notion:latest
+
+  # type poci -> refused.
+  perplexity:
+    description: "Per-tool packaged MCP."
+    type: poci
+    image: docker.io/mcp/perplexity:latest
+
+  # A server needing host paths -> refused until ADR-0068.
+  filesystem:
+    description: "Local filesystem access."
+    type: server
+    image: docker.io/mcp/filesystem:latest
+    run:
+      volumes:
+        - "{{filesystem.root|volume|into}}:/project"
+
+  # A server needing a command override -> refused.
+  runner:
+    description: "Needs a command override."
+    type: server
+    image: docker.io/mcp/runner:latest
+    run:
+      command:
+        - "--flag"
+        - "value"
+
+  # A server restricting egress to specific hosts -> refused (oci has only
+  # whole-network policy).
+  weather:
+    description: "Egress-restricted."
+    type: server
+    image: docker.io/mcp/weather:latest
+    run:
+      allowHosts:
+        - "api.weather.example"
+        - "cdn.weather.example"

@@ -90,6 +90,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return cmdServe(rest, stdout, stderr)
 	case "upstream":
 		return cmdUpstream(rest, stdout, stderr)
+	case "catalog":
+		return cmdCatalog(rest, stdout, stderr)
 	case "tool":
 		return cmdTool(rest, stdout, stderr)
 	case "sign":
@@ -140,6 +142,7 @@ Usage:
 Commands:
   serve        Run the gateway.
   upstream     Register, list, update or deregister a backend MCP server.
+  catalog      Import a Docker MCP catalog entry as a managed oci upstream.
   tool         List quarantined tools; review and approve one or a backend's set, or revoke.
   sign         Sign a registry entry so the gateway will serve it.
   audit        Read the audit trail.

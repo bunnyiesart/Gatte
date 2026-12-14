@@ -27,6 +27,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/control"
 	controlsqlite "github.com/bunnyiesart/Gatte/internal/control/sqlite"
 	healthsqlite "github.com/bunnyiesart/Gatte/internal/health/sqlite"
+	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/idp"
 	"github.com/bunnyiesart/Gatte/internal/idp/autheliafile"
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
@@ -62,7 +63,7 @@ func newBackend(t *testing.T) backend {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	for _, m := range []func(*sql.DB) error{auditsqlite.Migrate, quarantinesqlite.Migrate, quotasqlite.Migrate, accesssqlite.Migrate, healthsqlite.Migrate, controlsqlite.Migrate} {
+	for _, m := range []func(*sql.DB) error{auditsqlite.Migrate, quarantinesqlite.Migrate, quotasqlite.Migrate, accesssqlite.Migrate, healthsqlite.Migrate, controlsqlite.Migrate, holdssqlite.Migrate} {
 		if err := m(db); err != nil {
 			t.Fatal(err)
 		}
@@ -112,6 +113,7 @@ func newBackend(t *testing.T) backend {
 		Record:   func(ctx context.Context, _ *config.Config, rec audit.Record) error { return trail.Record(ctx, rec) },
 		Accounts: func(c *config.Config) (idp.Directory, error) { return autheliafile.New(c.IdP.UsersFile), nil },
 		IsBusy:   store.IsBusy,
+		Holds:    holdssqlite.New(db),
 		// The ports of design/adr/0050 are adapters of the composition
 		// root (cmd/mcp-gateway, tested there); here they are stand-ins,
 		// and the rules in front of them are the real service's.
@@ -273,6 +275,21 @@ func TestClient_CoversEveryOperationOfTheContractAgainstTheRealBackend(t *testin
 	if err == nil && again.ID != reloaded.ID {
 		t.Errorf("serveRequest = %+v", again)
 	}
+	holds, err := op.PendingHolds(ctx)
+	do("pendingHolds", err)
+	if err == nil && len(holds.Holds) != 0 {
+		t.Errorf("pendingHolds = %+v, want an empty queue", holds)
+	}
+	// The Ring stand-in finishes every filed request applied, so a hold
+	// decision comes back done here (the real not-pending path is tested in
+	// cmd/mcp-gateway); this covers the client call and the route.
+	approved, err := op.ApproveHold(ctx, "deadbeefdeadbeefdeadbeefdeadbeef")
+	do("approveHold", err)
+	if err == nil && approved.State != adminapi.ServeStateDone {
+		t.Errorf("approveHold = %+v", approved)
+	}
+	_, err = op.DenyHold(ctx, "deadbeefdeadbeefdeadbeefdeadbeef")
+	do("denyHold", err)
 	_, err = op.QuotaUsage(ctx, adminapi.QuotaQuery{})
 	do("quotaUsage", err)
 	_, err = op.People(ctx)

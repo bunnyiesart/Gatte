@@ -48,6 +48,28 @@ func TestProcess_RoundTripAndAbsence(t *testing.T) {
 	}
 }
 
+// A hold decision (design/adr/0066) is a known kind whose Target is the hold
+// id, so it is required and not refused as "a reload names no backend". The
+// Submit guard must accept it, or every hold request is rejected before a row
+// is written.
+func TestSubmit_HoldDecisionsNeedTheirHoldID(t *testing.T) {
+	s := newStore(t)
+	ctx := context.Background()
+	for _, kind := range []string{control.KindHoldApprove, control.KindHoldDeny} {
+		if _, err := s.Submit(ctx, control.Request{Kind: kind, Actor: "(operator:alice)", RequestedAt: at}); !errors.Is(err, control.ErrInvalid) {
+			t.Errorf("Submit(%s with no id) = %v, want ErrInvalid", kind, err)
+		}
+		id, err := s.Submit(ctx, control.Request{Kind: kind, Target: "a1b2c3", Actor: "(operator:alice)", Tag: "[cli]", RequestedAt: at})
+		if err != nil {
+			t.Fatalf("Submit(%s with id) = %v, want it accepted", kind, err)
+		}
+		got, err := s.Get(ctx, id)
+		if err != nil || got.Kind != kind || got.Target != "a1b2c3" {
+			t.Fatalf("Get after %s = %+v, %v", kind, got, err)
+		}
+	}
+}
+
 func TestRequests_SubmitPendingFinish(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()

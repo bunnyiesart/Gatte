@@ -44,6 +44,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/config"
 	controlsqlite "github.com/bunnyiesart/Gatte/internal/control/sqlite"
 	healthsqlite "github.com/bunnyiesart/Gatte/internal/health/sqlite"
+	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/idp"
 	"github.com/bunnyiesart/Gatte/internal/idp/autheliafile"
 	"github.com/bunnyiesart/Gatte/internal/store"
@@ -517,6 +518,9 @@ func newAdminService(db *sql.DB, loadCfg func() (*config.Config, error), stderr 
 		// SIGHUP, rung at the pid serve recorded in the same database.
 		Control: controlsqlite.New(db),
 		Ring:    ringServe,
+		// The pending-hold mirror (design/adr/0066): read for the queue, over
+		// the same database the serve process writes it to.
+		Holds: holdssqlite.New(db),
 		// design/adr/0050: the registry's side of "the console manages
 		// everything", over the same database.
 		ManageDeps: operatorManageDeps(envFor),

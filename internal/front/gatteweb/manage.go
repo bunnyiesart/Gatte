@@ -294,9 +294,17 @@ func (f *Front) serveResult(q adminapi.ServeRequest, err error) result {
 		text := errText(err)
 		return result{Summary: firstLine(text), Output: text}
 	}
-	what := "The reload"
-	if q.Kind == adminapi.ServeKindRedial {
+	// A hold decision rides the same serve-control answer as reload and redial
+	// (design/adr/0066), so it needs its own noun and refused clause: "what was
+	// in force stays in force" is a reload's phrasing, not a held call's.
+	what, refusedTail := "The reload", "what was in force stays in force."
+	switch q.Kind {
+	case adminapi.ServeKindRedial:
 		what = "The reconnect of " + frontkit.VisibleText(q.Upstream)
+	case adminapi.ServeKindHoldApprove:
+		what, refusedTail = "The approval of the held call", "nothing changed."
+	case adminapi.ServeKindHoldDeny:
+		what, refusedTail = "The denial of the held call", "nothing changed."
 	}
 	var out []string
 	r := result{}
@@ -308,7 +316,7 @@ func (f *Front) serveResult(q adminapi.ServeRequest, err error) result {
 		r.OK, r.Summary = true, "Done."
 		out = append(out, fmt.Sprintf("%s (request %d) was applied.", what, q.ID))
 	default:
-		r.Summary = fmt.Sprintf("%s (request %d) was refused (%s); what was in force stays in force.", what, q.ID, q.Refusal)
+		r.Summary = fmt.Sprintf("%s (request %d) was refused (%s); %s", what, q.ID, q.Refusal, refusedTail)
 	}
 	if c := q.Reload; c != nil {
 		for _, ch := range c.Roles {

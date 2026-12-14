@@ -9,11 +9,13 @@ import (
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
 
-// The console has exactly two tabs, for every console (design/adr/0051):
-// everything else is a panel of the server-detail page or a section of the
-// Users tab, registered without a NavItem. The current page is marked.
-func TestNavFor_ExactlyTheTwoTabs(t *testing.T) {
-	want := []string{"MCP Servers / APIs", "Users"}
+// The console's top tabs, for every console: MCP Servers / APIs, Holds
+// (design/adr/0066) and Users. Everything else is a panel of the
+// server-detail page or a section of the Users tab, registered without a
+// NavItem. The current page is marked. Holds always lists; the page itself
+// reports when the feature is off.
+func TestNavFor_TheTopTabs(t *testing.T) {
+	want := []string{"MCP Servers / APIs", "Holds", "Users"}
 	for _, caps := range []Capabilities{{}, {Manages: true}, {Root: true}, {Manages: true, Root: true}} {
 		var labels []string
 		current := ""

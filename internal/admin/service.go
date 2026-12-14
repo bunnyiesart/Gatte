@@ -95,6 +95,10 @@ type Deps struct {
 	// before answering pending. Zero: DefaultServeWait.
 	ServeWait time.Duration
 
+	// Holds reads the pending-hold mirror for the queue (design/adr/0066).
+	// nil: the pending-hold list answers internal.
+	Holds HoldReader
+
 	// ManageDeps are the ports of design/adr/0050 (manage.go).
 	ManageDeps
 }

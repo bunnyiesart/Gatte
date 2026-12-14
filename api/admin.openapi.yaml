@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Gatte management API
-  version: 1.11.0
+  version: 1.12.0
   summary: The backend every Gatte front talks to (design/adr/0040).
   description: |
     Served by `mcp-gateway admin` over UNIX sockets only. There is no TCP
@@ -177,6 +177,13 @@ info:
       `unchecked`, with a line to show), present only with
       `[idp.wazuh_check]` on. A warning: it never changes `ok`. No new
       feature.
+    - 1.12.0 (design/adr/0066): feature `holds` (`GET /v1/holds`, `POST
+      /v1/holds/{id}/approve`, `POST /v1/holds/{id}/deny`): the queue of
+      sensitive calls parked for a decision, and the operator's approval or
+      denial. A decision is a serve-control row like reload and redial;
+      `serve` writes the `hold approved` / `hold denied` audit row, so the
+      answer carries none. `ServeRequest.kind` gains `hold_approve` and
+      `hold_deny`, `ServeRequest.refusal` gains `hold_not_pending`.
   license:
     name: Apache-2.0
 servers:
@@ -1210,8 +1217,8 @@ components:
         kind:
           type: string
           x-gatte-open-enum: true
-          enum: [reload, redial]
-        upstream: {type: string, description: The backend of a redial.}
+          enum: [reload, redial, hold_approve, hold_deny]
+        upstream: {type: string, description: The backend of a redial, or the hold id of a hold decision.}
         requested_by: {type: string, examples: ['(operator:alice)']}
         requested_at: {type: string, format: date-time}
         state:
@@ -1226,7 +1233,7 @@ components:
         refusal:
           type: string
           x-gatte-open-enum: true
-          enum: [invalid_config, quota_mismatch, registry_unavailable, not_servable, held_back, superseded_by_restart, serve_not_rung]
+          enum: [invalid_config, quota_mismatch, registry_unavailable, not_servable, held_back, superseded_by_restart, serve_not_rung, hold_not_pending]
           description: Why a refused request changed nothing.
         done_at: {type: string, format: date-time}
         reload:
@@ -1244,6 +1251,28 @@ components:
         messages:
           type: array
           items: {type: string}
+    PendingHold:
+      type: object
+      description: |
+        One sensitive call parked for an operator's decision
+        (design/adr/0066). It never carries the plaintext arguments, only a
+        hash of them: an acts-tool's arguments carry IOCs and case data.
+      required: [id, subject, tool, upstream, args_hash, created, deadline]
+      properties:
+        id: {type: string, description: The hold id a decision names.}
+        subject: {type: string, description: The analyst whose call is held.}
+        tool: {type: string, description: The namespaced tool called.}
+        upstream: {type: string, description: The backend the call would reach.}
+        args_hash: {type: string, description: Hex SHA-256 of the call arguments; never the body.}
+        created: {type: string, format: date-time}
+        deadline: {type: string, format: date-time, description: When the call fails closed if not approved.}
+    PendingHolds:
+      type: object
+      required: [holds]
+      properties:
+        holds:
+          type: array
+          items: {$ref: '#/components/schemas/PendingHold'}
     MaintenanceList:
       type: object
       required: [upstreams]
@@ -2423,6 +2452,83 @@ paths:
       responses:
         '200':
           description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServeRequest'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/holds:
+    get:
+      operationId: pendingHolds
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: The queue of sensitive calls parked for a decision (`mcp-gateway hold list`). Feature `holds`.
+      description: |
+        Read from the durable mirror, offline from the serving process
+        (design/adr/0066 Decisão 4). The live in-memory registry is
+        authoritative; this reflects it so an operator can read the queue
+        without the process. Each entry carries a hash of the call
+        arguments, never the body.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PendingHolds'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/holds/{id}/approve:
+    post:
+      operationId: approveHold
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: Clear the held call named by `id` to forward (`mcp-gateway hold approve`). Feature `holds`.
+      description: |
+        Like reload and redial, the decision is a row the backend rings
+        `serve` to take (design/adr/0066): the approval reaches the
+        goroutine blocked on the call, which no row in the database could.
+        `serve` writes the operator-attributed `hold approved` audit row, so
+        the answer here does not. A hold that is no longer pending -- already
+        decided, expired, or lost to a restart -- comes back `refused` with
+        `refusal` `hold_not_pending`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Filed and rung; `state` says whether `serve` answered within the wait.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServeRequest'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/holds/{id}/deny:
+    post:
+      operationId: denyHold
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: Refuse the held call named by `id`, the fail-closed decision (`mcp-gateway hold deny`). Feature `holds`.
+      description: |
+        The denial reaches the blocked goroutine; `serve` writes the
+        `hold denied` audit row. A hold that is no longer pending comes back
+        `refused` with `refusal` `hold_not_pending`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Filed and rung; `state` says whether `serve` answered within the wait.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ServeRequest'}

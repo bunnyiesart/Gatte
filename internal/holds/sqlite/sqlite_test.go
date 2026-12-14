@@ -74,6 +74,41 @@ func TestStore_InsertListSetStateDelete(t *testing.T) {
 	}
 }
 
+// List shows only still-pending holds: a decided row lingers in the table
+// (SetState, not Delete) until the next boot's ClearStale, but it is no longer
+// in the queue (design/adr/0066).
+func TestStore_ListShowsOnlyPending(t *testing.T) {
+	db := openMigrated(t)
+	s := New(db)
+	ctx := context.Background()
+	pending := sampleHold()
+	decided := sampleHold()
+	decided.ID = "hold-2"
+	for _, h := range []*holds.Hold{pending, decided} {
+		if err := s.Insert(ctx, h); err != nil {
+			t.Fatalf("Insert %s: %v", h.ID, err)
+		}
+	}
+	if err := s.SetState(ctx, "hold-2", holds.StateExpired); err != nil {
+		t.Fatalf("SetState: %v", err)
+	}
+	views, err := s.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(views) != 1 || views[0].ID != "hold-1" {
+		t.Fatalf("List = %+v, want only the still-pending hold-1", views)
+	}
+	// The decided row is still in the table, just out of the queue.
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM pending_holds`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("row count = %d, want the decided row still present until ClearStale", n)
+	}
+}
+
 // ClearStale empties the table: a row left by a dead process can never be
 // resolved, so serve starts from empty.
 func TestClearStale_EmptiesTheTable(t *testing.T) {

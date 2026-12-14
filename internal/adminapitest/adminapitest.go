@@ -80,6 +80,7 @@ type Server struct {
 
 	serveReqs map[int64]adminapi.ServeRequest
 	nextServe int64
+	holds     []adminapi.PendingHold
 
 	mux *http.ServeMux
 }

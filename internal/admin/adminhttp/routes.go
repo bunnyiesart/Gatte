@@ -173,6 +173,26 @@ var table = []route{
 		v, err := s.o.Service.ServeRequest(r.Context(), id)
 		return 200, v, err
 	}},
+	{Route{"GET", "/v1/holds", "pendingHolds", opSock}, func(s *Server, r *request) (int, any, error) {
+		v, err := s.o.Service.PendingHolds(r.Context())
+		return 200, v, err
+	}},
+	{Route{"POST", "/v1/holds/{id}/approve", "approveHold", opSock}, func(s *Server, r *request) (int, any, error) {
+		id := r.PathValue("id")
+		if id == "" {
+			return 0, nil, adminapi.NewError(adminapi.CodeBadRequest, "id must not be empty").With("field", "id")
+		}
+		v, err := s.o.Service.ApproveHold(r.Context(), r.actor, id)
+		return 200, v, err
+	}},
+	{Route{"POST", "/v1/holds/{id}/deny", "denyHold", opSock}, func(s *Server, r *request) (int, any, error) {
+		id := r.PathValue("id")
+		if id == "" {
+			return 0, nil, adminapi.NewError(adminapi.CodeBadRequest, "id must not be empty").With("field", "id")
+		}
+		v, err := s.o.Service.DenyHold(r.Context(), r.actor, id)
+		return 200, v, err
+	}},
 	{Route{"GET", "/v1/quota", "quotaUsage", opSock}, func(s *Server, r *request) (int, any, error) {
 		q := r.URL.Query()
 		qq := adminapi.QuotaQuery{Analyst: q.Get("analyst"), Account: q.Get("account")}
@@ -352,7 +372,8 @@ func setDisabled(disabled bool) handle {
 func whoami(s *Server, r *request) (int, any, error) {
 	// A front asks for a feature, not a version.
 	features := []string{adminapi.FeatureMaintenance, adminapi.FeatureBackendHealth, adminapi.FeatureToolReviewSet, adminapi.FeatureServeControl,
-		adminapi.FeatureAuditFilters, adminapi.FeatureBlockUntil, adminapi.FeatureAccountDelete, adminapi.FeatureOffboard, adminapi.FeatureToolClear}
+		adminapi.FeatureAuditFilters, adminapi.FeatureBlockUntil, adminapi.FeatureAccountDelete, adminapi.FeatureOffboard, adminapi.FeatureToolClear,
+		adminapi.FeatureHolds}
 	// Listed only when the configuration turns the operations on
 	// (design/adr/0050 §1): "the console does not show the buttons".
 	if s.o.Service.ConsoleManages() {

@@ -108,6 +108,31 @@ func (s *serveStack) handleControl(ctx context.Context, logger *slog.Logger) (st
 			redialed[r.ID] = connected
 			redials = append(redials, r)
 			roundNeeded = true
+		case control.KindHoldApprove, control.KindHoldDeny:
+			// A hold decision reaches the live registry, not the file or a
+			// backend connection, so it needs no round (design/adr/0066): the
+			// registry send is synchronous, and the blocked Dispatch goroutine
+			// does the auditing and the mirror update.
+			approve := r.Kind == control.KindHoldApprove
+			var err error
+			if approve {
+				err = s.gateway.ApproveHold(r.Target, r.Actor)
+			} else {
+				err = s.gateway.DenyHold(r.Target, r.Actor)
+			}
+			if errors.Is(err, gateway.ErrHoldNotFound) {
+				res := adminapi.ServeRequest{Refusal: adminapi.RefusalHoldNotPending, Messages: []string{
+					"No hold with that id is still pending: it was already decided, expired, or the gateway restarted. Nothing changed."}}
+				s.finishHoldDecision(ctx, logger, r, control.OutcomeRefused, res)
+				continue
+			}
+			verb := "Approval"
+			if !approve {
+				verb = "Denial"
+			}
+			res := adminapi.ServeRequest{Messages: []string{
+				verb + " delivered to the waiting call; the audit trail carries the decision, attributed to " + r.Actor + "."}}
+			s.finishHoldDecision(ctx, logger, r, control.OutcomeApplied, res)
 		default:
 			res := adminapi.ServeRequest{Refusal: "unknown_kind", Messages: []string{fmt.Sprintf("This gateway does not know requests of kind %q.", r.Kind)}}
 			s.finish(ctx, logger, r, control.OutcomeRefused, res, "refused: unknown kind")
@@ -225,8 +250,10 @@ func (s *serveStack) reloadConfig(ctx context.Context, logger *slog.Logger) (out
 	return control.OutcomeApplied, res, "applied: " + reload.Summary(diff, maxReloadReason)
 }
 
-// finish writes the operator row of r, then r's answer. r.ID zero is the
-// signal's own reload: it has a row and no request to answer.
+// finish writes the operator row of a reload or a redial, then its answer.
+// r.ID zero is the signal's own reload: it has a row and no request to
+// answer. Hold decisions do NOT come through here: their trail row is the
+// blocked Dispatch goroutine's (finishHoldDecision).
 func (s *serveStack) finish(ctx context.Context, logger *slog.Logger, r control.Request, outcome string, res adminapi.ServeRequest, reason string) {
 	now := time.Now().UTC()
 	tool, target := admin.ConfigReload, admin.OperatorTarget
@@ -264,6 +291,26 @@ func (s *serveStack) finish(ctx context.Context, logger *slog.Logger, r control.
 			res.Audit = &adminapi.OperatorRow{Identity: rec.AnalystIdentity, Tool: rec.Tool, Reason: rec.Reason, Timestamp: rec.Timestamp}
 		}
 	}
+	s.finishControlResult(ctx, logger, r, outcome, res, now)
+}
+
+// finishHoldDecision writes a hold decision's answer and NO audit row.
+//
+// There is one writer of the trail (design/adr/0066, holds.go: "there is
+// one writer of the trail"): the BLOCKED Dispatch goroutine writes the
+// operator-attributed hold-decision row (auditHoldDecision) and mirrors the
+// state when it wakes on the registry channel. If finish() ran here too,
+// every decision would double-log, and the ErrHoldNotFound case -- where
+// nothing was delivered and no goroutine woke -- would record a decision
+// that never happened. So this path only writes the answer back onto the
+// request row.
+func (s *serveStack) finishHoldDecision(ctx context.Context, logger *slog.Logger, r control.Request, outcome string, res adminapi.ServeRequest) {
+	s.finishControlResult(ctx, logger, r, outcome, res, time.Now().UTC())
+}
+
+// finishControlResult writes r's answer onto its request row. r.ID zero has
+// no request to answer (the signal's own reload).
+func (s *serveStack) finishControlResult(ctx context.Context, logger *slog.Logger, r control.Request, outcome string, res adminapi.ServeRequest, now time.Time) {
 	if r.ID == 0 || s.control == nil {
 		return
 	}

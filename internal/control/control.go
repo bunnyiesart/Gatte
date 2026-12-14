@@ -34,6 +34,14 @@ const (
 	KindReload = "reload"
 	// KindRedial drops the connection to one backend and dials it again.
 	KindRedial = "redial"
+	// KindHoldApprove and KindHoldDeny carry an operator's decision on one
+	// parked sensitive call to the live registry (design/adr/0066). Unlike
+	// reload and redial, these carry no backend: Request.Target is a hold id
+	// (the 32-hex id of holds.newID), not an upstream name, and the decision
+	// reaches a goroutine blocked on the in-memory registry, which no row in
+	// the database could.
+	KindHoldApprove = "hold_approve"
+	KindHoldDeny    = "hold_deny"
 )
 
 // States of a request.
@@ -65,7 +73,8 @@ var (
 type Request struct {
 	ID   int64
 	Kind string
-	// Target is the backend of a redial; empty for a reload.
+	// Target is the backend of a redial, or the hold id of a hold decision
+	// (design/adr/0066); empty for a reload.
 	Target string
 	// Actor is the ANALYST value of the operator row the outcome is
 	// recorded under, e.g. "(operator:alice)".

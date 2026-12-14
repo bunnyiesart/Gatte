@@ -46,6 +46,11 @@ const (
 	reasonHoldApproved = "hold approved"
 	reasonHoldDenied   = "hold denied"
 	reasonHoldTimedOut = "hold timed out"
+	// reasonHoldCanceled is the caller hanging up while held, distinct from a
+	// genuine deadline expiry (reasonHoldTimedOut): both fail closed, but a
+	// client that gave up and one the operator let run out of time are
+	// different facts on the trail.
+	reasonHoldCanceled = "hold caller canceled"
 	reasonHoldBudget   = "hold budget exhausted"
 )
 
@@ -165,7 +170,7 @@ func (g *Gateway) hold(ctx context.Context, c Caller, tool, upstream string, arg
 		// The caller hung up while held: no one is left to forward to, so
 		// this is a refusal, not a forward. The hold is gone (defer
 		// Remove); drop its mirror row too.
-		g.auditRefusal(ctx, c, tool, upstream, reasonHoldTimedOut)
+		g.auditRefusal(ctx, c, tool, upstream, reasonHoldCanceled)
 		g.mirrorHoldDelete(ctx, h.ID)
 		return noop, ctx.Err()
 	}

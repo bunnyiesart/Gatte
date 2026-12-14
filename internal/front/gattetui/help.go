@@ -18,6 +18,7 @@ var Commands = []Command{
 	{"access", "Block or unblock one analyst, or list who is blocked."},
 	{"maintenance", "Announce planned maintenance, or list it."},
 	{"reload", "Apply the roles file and quota to the running gateway."},
+	{"hold", "List, approve or deny sensitive calls held for a decision."},
 	{"admin", "Serve the management API (for the consoles)."},
 	{"ui", "The operator console as a web page."},
 	{"tui", "The operator console in this terminal."},

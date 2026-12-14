@@ -1,5 +1,7 @@
 # 0064. Os backends do SOC são servidos como `remote` MCP (streamable-HTTP), não por uma imagem derivada
 
+> **Revisado pelo `0065` (14 dez 2026):** a direção dos backends do SOC passa de `remote` para `oci` gerido pelo Gatte; o mecanismo `remote` deste ADR segue válido para um MCP de fato hospedado por terceiro.
+
 **Status:** Accepted — 23 nov 2026. Reverte a opção A (imagem derivada) que
 a issue de produto tinha escolhido para servir os quatro MCPs do SOC. Reaproveita
 o transporte `remote` (`0058`), com **uma única mudança no gateway**: estender ao

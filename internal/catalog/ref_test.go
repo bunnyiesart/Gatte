@@ -47,8 +47,8 @@ func TestQualifyForImport_AttackInputs(t *testing.T) {
 		{"trailing whitespace", "docker.io/mcp/foo ", "", false},
 
 		// Refused: hidden / zero-width code points (visible.Hidden).
-		{"zero width", "docker.io/mcp/fo​o", "", false},
-		{"bidi override", "docker.io/mcp/‮foo", "", false},
+		{"zero width", "docker.io/mcp/fo\u200bo", "", false},
+		{"bidi override", "docker.io/mcp/\u202efoo", "", false},
 
 		// Refused: empty.
 		{"empty", "", "", false},

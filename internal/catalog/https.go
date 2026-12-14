@@ -45,7 +45,7 @@ func (c *httpsCatalog) Fetch(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("catalog: GET %s: %w", c.url, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("catalog: GET %s: %s", c.url, resp.Status)
 	}

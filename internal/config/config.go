@@ -69,6 +69,7 @@ type Config struct {
 	Telemetry  Telemetry  `toml:"telemetry"`
 	OCI        OCI        `toml:"oci"`
 	Upstreams  Upstreams  `toml:"upstreams"`
+	Catalog    Catalog    `toml:"catalog"`
 	IdP        IdP        `toml:"idp"`
 	Connect    Connect    `toml:"connect"`
 	Admin      Admin      `toml:"admin"`
@@ -257,6 +258,49 @@ type Signer struct {
 	// An *invalid* signature is refused regardless of this setting: there
 	// is no benign reading of a signature that does not match the entry.
 	RequireSigned *bool `toml:"require_signed"`
+}
+
+// Catalog carries the OPT-IN origin-signature anchors the catalog importer
+// (design/adr/0067) tries a best-effort verification against when it pins a
+// Docker MCP catalog image. It is modelled on [signer].trusted_keys
+// (design/adr/0010): the anchor lives in the versioned, reviewed config file,
+// never beside the thing it would authenticate.
+//
+// Crucially it is NOT a gate. The empirical check of 14 Dec 2026 (ADR-0067
+// §Verificação empírica) found that the mcp/ images carry no verifiable
+// origin signature at all, so there is deliberately no require_signed_mcp:
+// demanding one would refuse every real image and push the operator to turn
+// it off under pressure -- the exact anti-pattern ADR-0010 §3 exists to
+// avoid. With these fields empty (the default, and today's reality) origin
+// verification is a no-op and import records "no origin signature" and
+// proceeds, held instead by the digest pin and the gateway's own Ed25519
+// entry signature. The fields are kept ready, in ADR-0010's list shape, for
+// the day Docker does publish verifiable signatures, so that turning the
+// best-effort check on then needs no new ADR.
+//
+// Wiring the actual `cosign verify` shell-out is deferred; for now these
+// fields only need to parse and be absent-safe.
+type Catalog struct {
+	// DockerMCPCosignKeys are cosign public keys (keyful verification) to
+	// try the mcp/ image signature against, if one ever exists.
+	DockerMCPCosignKeys []string `toml:"docker_mcp_cosign_keys"`
+	// DockerMCPCertIdentities and DockerMCPCertOIDCIssuer are the keyless
+	// (Fulcio/Rekor) certificate identity patterns and issuer.
+	DockerMCPCertIdentities []string `toml:"docker_mcp_cert_identities"`
+	DockerMCPCertOIDCIssuer string   `toml:"docker_mcp_cert_oidc_issuer"`
+	// DockerMCPRequireRekor asks for a Rekor transparency-log entry when a
+	// keyless verification is attempted. A pointer so an unset value is
+	// told apart from an explicit false, as elsewhere in this file.
+	DockerMCPRequireRekor *bool `toml:"docker_mcp_require_rekor"`
+}
+
+// OriginAnchored reports whether any origin anchor is configured. When it is
+// false -- the default and today's reality -- origin verification is a
+// best-effort no-op (design/adr/0067 §3): import records "no origin
+// signature" and relies on the digest pin and the gateway's own signature.
+// It is a helper for the importer, never a gate on whether import proceeds.
+func (c Catalog) OriginAnchored() bool {
+	return len(c.DockerMCPCosignKeys) > 0 || len(c.DockerMCPCertIdentities) > 0
 }
 
 // Quarantine tunes the Tool Quarantine's periodic re-observation of the

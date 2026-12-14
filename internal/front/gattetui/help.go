@@ -11,6 +11,7 @@ type Command struct{ Name, Does string }
 var Commands = []Command{
 	{"serve", "Run the gateway."},
 	{"upstream", "Register, list, update or remove a backend."},
+	{"catalog", "Import a Docker MCP catalog entry as an oci upstream."},
 	{"tool", "List, review, approve, revoke or clear tools."},
 	{"sign", "Sign a registry entry so the gateway will serve it."},
 	{"audit", "Read the audit trail."},

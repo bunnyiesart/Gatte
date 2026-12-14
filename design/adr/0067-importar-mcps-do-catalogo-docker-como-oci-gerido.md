@@ -516,6 +516,19 @@ caminho de chamada.
   (shell-out, só se houver âncora e assinatura), a migração da cauda canônica para
   o campo de estado de origem, as páginas e os testes são a issue de
   implementação, não este desenho.
+  - **Estado da impl (fase 5b, 14 dez 2026 — slice só-servidor, só-CLI):** o
+    corte entregue mapeia `type: server`, qualifica/gramaticaliza o ref (com
+    prefixo de transporte `docker://` no argv do skopeo), resolve e fixa o digest
+    do índice, e **exibe** o estado de origem ao operador antes do portão de
+    confirmação. O **campo assinado do §4 ponto 6 fica DIFERIDO** para o PR de
+    follow-up: hoje o estado é sempre "sem assinatura de origem" (não há âncora
+    opt-in nem assinatura verificável), então não há marcador "verificada" a ser
+    lavado por escrita direta no SQLite, e nada é anexado a `signer.Canonical` —
+    as assinaturas `oci` existentes continuam verificando byte a byte. O campo
+    append-only entra junto com a verificação que possa um dia retornar
+    "verificada". Prova end-to-end com skopeo/podman vivos fica para um host
+    Linux (fora deste corte); os testes rodam com resolver fake e catálogo
+    fixture, sem rede/skopeo/podman.
 
 ## Notas
 

@@ -96,17 +96,12 @@ input, select, textarea, .badge, .code, .secret-value, .prose, .diff {
 
 /* ---- title bar ---- */
 
-/* terminal-style tab strip: flat dark chrome, traffic lights, mono tabs */
+/* terminal-style tab strip: flat dark chrome, mono tabs */
 .bar { background: var(--chrome); color: var(--on-chrome); border-bottom: 1px solid var(--edge); }
 .bar-inner {
   display: flex; align-items: stretch; gap: 10px;
   max-width: 1080px; margin: 0 auto; padding: 0 12px; min-height: 30px;
 }
-.wctl { display: flex; align-items: center; gap: 8px; flex: none; padding-right: 4px; }
-.dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
-.dot.red { background: #ff5f57; }
-.dot.amber { background: #febc2e; }
-.dot.green { background: #28c840; }
 .wordmark {
   display: inline-flex; align-items: center; flex: none;
   font: 700 13px/1 var(--mono); color: var(--on-chrome); text-decoration: none;

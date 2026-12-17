@@ -193,6 +193,21 @@ type Handler struct {
 	// metadataPaths are the paths metadata is served from, computed per RFC
 	// 9728 section 3.1.
 	metadataPaths []string
+	// profilePrefix is the path prefix a profile-scoped connection addresses:
+	// the resource's own path plus "/p/", e.g. "/mcp/p/" (design/adr/0069).
+	// A request whose path begins with it names a containment profile in the
+	// segment that follows; every other path is the unscoped endpoint and
+	// serves the caller's full role union, unchanged.
+	profilePrefix string
+	// metadataProfilePrefix is the well-known prefix of a profile URL's RFC
+	// 9728 discovery path: MetadataPath + the resource path + "/p/". A client
+	// connecting to ".../mcp/p/triage" fetches
+	// ".../.well-known/oauth-protected-resource/mcp/p/triage" and is served the
+	// same document, which advertises the single parent resource -- so one
+	// token and one audience cover every profile (design/adr/0069). Only one
+	// further segment is matched, so a lookalike like ".../mcp/extra" is not a
+	// metadata path and still requires authentication.
+	metadataProfilePrefix string
 	// challenge is the single WWW-Authenticate value every 401 carries. See
 	// [Handler.rejectUnauthenticated].
 	challenge string
@@ -296,19 +311,21 @@ func New(cfg Config) (*Handler, error) {
 	}
 
 	h := &Handler{
-		gateway:       cfg.Gateway,
-		verifier:      cfg.Verifier,
-		policy:        cfg.Policy,
-		current:       cfg.CurrentPolicy,
-		log:           logger,
-		metadata:      rendered,
-		metadataPaths: metadataPathsFor(resource),
-		challenge:     challengeFor(resource, cfg.ScopesSupported),
-		contact:       cfg.Contact,
-		notes:         notes,
-		listed:        newListedTools(),
-		now:           now,
-		impl:          &mcp.Implementation{Name: name, Version: version},
+		gateway:               cfg.Gateway,
+		verifier:              cfg.Verifier,
+		policy:                cfg.Policy,
+		current:               cfg.CurrentPolicy,
+		log:                   logger,
+		metadata:              rendered,
+		metadataPaths:         metadataPathsFor(resource),
+		profilePrefix:         strings.TrimSuffix(resource.Path, "/") + "/p/",
+		metadataProfilePrefix: MetadataPath + strings.TrimSuffix(resource.Path, "/") + "/p/",
+		challenge:             challengeFor(resource, cfg.ScopesSupported),
+		contact:               cfg.Contact,
+		notes:                 notes,
+		listed:                newListedTools(),
+		now:                   now,
+		impl:                  &mcp.Implementation{Name: name, Version: version},
 	}
 
 	// Stateless is required, not a preference.
@@ -359,7 +376,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	if slices.Contains(h.metadataPaths, r.URL.Path) {
+	if h.isMetadataPath(r.URL.Path) {
 		h.serveMetadata(w, r)
 		return
 	}
@@ -378,7 +395,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// which carries its blocklist answer: the tool list and the dispatch
 	// below reuse it rather than read again (design/adr/0031 §2).
 	r = r.WithContext(admitted)
-	c := gateway.Caller{Identity: id, SourceAddress: source}
+
+	// The containment profile this connection addresses, from the URL path
+	// (design/adr/0069). Resolved after authentication so an unknown profile
+	// name is never an unauthenticated oracle for which profiles exist. An
+	// addressed-but-undefined profile is refused here -- never allowed to fall
+	// back to the caller's full role union, which is the leak profiles close.
+	profile, malformed := h.profileFromPath(r.URL.Path)
+	if malformed || (profile != "" && !h.rolePolicy().HasProfile(profile)) {
+		h.log.LogAttrs(r.Context(), slog.LevelWarn, "httpapi: request named an unknown profile",
+			slog.String("subject", id.Subject),
+			slog.String("source", source),
+		)
+		writeGeneric(w, classNotFound)
+		return
+	}
+
+	c := gateway.Caller{Identity: id, SourceAddress: source, Profile: profile}
 	who = &c
 
 	// The caller's tool list is resolved here, before delegating, for two
@@ -389,7 +422,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// tools" and "the approval store is down" do not look the same to an
 	// operator, and answering 200 with an empty list here would throw that
 	// distinction away at the last hop.
-	tools, err := h.gateway.ListTools(r.Context(), id)
+	tools, err := h.gateway.ListToolsInProfile(r.Context(), id, profile)
+	if errors.Is(err, gateway.ErrUnknownProfile) {
+		// A reload dropped the profile between the HasProfile check above and
+		// this list (design/adr/0044). The same 404 an addressed-but-undefined
+		// profile gets, not a 503: the endpoint the client named no longer
+		// exists, and it is not a transient backend fault.
+		h.log.LogAttrs(r.Context(), slog.LevelWarn, "httpapi: selected profile is no longer defined",
+			slog.String("subject", id.Subject),
+			slog.String("source", source),
+		)
+		writeGeneric(w, classNotFound)
+		return
+	}
 	if err != nil {
 		// Every failure here, after admission, is one 503 with one body
 		// (design/adr/0041 item 8): the suspension and an unreadable
@@ -1283,6 +1328,46 @@ func isScopeToken(s string) bool {
 		}
 	}
 	return true
+}
+
+// isMetadataPath reports whether path serves the RFC 9728 document: the
+// resource's own well-known path(s), plus a profile URL's discovery path --
+// exactly one segment under the resource's "/p/" (design/adr/0069). The same
+// document is served for any profile segment, including an undefined one, so
+// discovery is not an oracle for which profiles exist; and only one further
+// segment is matched, so a lookalike like ".../mcp/extra" is NOT metadata and
+// still falls through to authentication.
+func (h *Handler) isMetadataPath(path string) bool {
+	if slices.Contains(h.metadataPaths, path) {
+		return true
+	}
+	rest, ok := strings.CutPrefix(path, h.metadataProfilePrefix)
+	return ok && rest != "" && !strings.Contains(rest, "/")
+}
+
+// profileFromPath resolves the containment profile a request addresses
+// (design/adr/0069). It returns the profile name, or "" for the unscoped
+// endpoint, and malformed=true for a path that names a profile but not a
+// usable one -- so the caller refuses it rather than falling back to the
+// unscoped union.
+//
+// A profile lives at the resource path plus "/p/<name>": one path segment, no
+// deeper. Anything not under that prefix is the unscoped endpoint, which keeps
+// every existing client and the bare resource working unchanged. A trailing
+// empty segment (".../p/") is treated as unscoped; a name with a further slash
+// (".../p/a/b") is malformed, never silently the union.
+func (h *Handler) profileFromPath(path string) (profile string, malformed bool) {
+	rest, ok := strings.CutPrefix(path, h.profilePrefix)
+	if !ok {
+		return "", false
+	}
+	if rest == "" {
+		return "", false
+	}
+	if strings.Contains(rest, "/") {
+		return "", true
+	}
+	return rest, false
 }
 
 // rolePolicy is the policy the role names in the log come from: the one in

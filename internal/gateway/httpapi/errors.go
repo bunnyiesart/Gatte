@@ -53,6 +53,11 @@ const (
 	// msgUnknownToolNoName is used when there is no caller-supplied name to
 	// echo. It is never richer than this.
 	msgUnknownToolNoName = "unknown tool"
+	// msgNotFound answers a request for an endpoint that does not exist -- an
+	// addressed-but-undefined containment profile (design/adr/0069). Like
+	// every message here it is a constant and names nothing: it does not say
+	// which profiles exist, so it is no oracle for them.
+	msgNotFound = "not found"
 )
 
 // failureClass is the entire vocabulary this package has for talking to a
@@ -101,6 +106,12 @@ const (
 	// told to the caller, that resolves by itself -- here as soon as one
 	// of their own calls ends.
 	classConcurrencyLimited
+	// classNotFound answers a request for an endpoint that does not exist:
+	// today, a URL naming a containment profile the policy does not define
+	// (design/adr/0069). A 404 with a constant body, distinct from
+	// classUnknownTool so a profile refusal is not worded as a tool refusal,
+	// and never a fall back to the unscoped endpoint.
+	classNotFound
 )
 
 // String names the class for the operator's log. It is never sent to a
@@ -119,6 +130,8 @@ func (c failureClass) String() string {
 		return "quota-exhausted"
 	case classConcurrencyLimited:
 		return "concurrency-limited"
+	case classNotFound:
+		return "not-found"
 	default:
 		return "internal"
 	}
@@ -142,6 +155,8 @@ func (c failureClass) status() int {
 		return http.StatusTooManyRequests
 	case classConcurrencyLimited:
 		return http.StatusTooManyRequests
+	case classNotFound:
+		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError
 	}
@@ -162,6 +177,8 @@ func (c failureClass) message() string {
 		return msgQuotaExhausted
 	case classConcurrencyLimited:
 		return msgConcurrencyLimited
+	case classNotFound:
+		return msgNotFound
 	default:
 		return msgInternal
 	}

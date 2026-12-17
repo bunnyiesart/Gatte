@@ -1055,6 +1055,46 @@ tools = []
 
 
 # ===========================================================================
+# [[profile]] -- fronteira de contencao por sessao (ADR-0069)
+# ===========================================================================
+# Um papel e o TETO do que um chamador pode chamar; um perfil e o RECORTE que
+# uma conexao escolhe dentro desse teto. Ligar a um perfil serve so as
+# ferramentas daquele perfil, para que capacidades que nao devem dividir uma
+# sessao nao dividam -- uma fonte envenenavel (busca de log, relatorio de IOC)
+# e um sorvedouro de exfiltracao (submissao publica a urlscan/virustotal) nunca
+# no mesmo contexto de modelo.
+#
+# Um perfil usa a MESMA gramatica de um papel (tools namespaced e [profile.grants]
+# por backend, com "*"), mas nao tem grupo nem non_read: ele nao se liga a
+# chamador nenhum. E so ESTREITA: nunca concede uma ferramenta que os papeis do
+# chamador ja nao permitam.
+#
+# No cliente, cada perfil e uma entrada de servidor MCP propria, endereçada no
+# caminho da URL do gateway com /p/NOME -- por exemplo .../mcp/p/triage. A URL
+# nua (.../mcp) continua servindo a uniao de papeis, para compatibilidade.
+
+# triage -- enriquecimento + leitura de log, sem dado de caso no contexto.
+[[profile]]
+name = "triage"
+tools = [
+  "threatintel.lookup_ip",
+  "threatintel.lookup_domain",
+  "logsearch.search_relative",
+]
+
+# casework -- o caso e sua escrita, sem egresso de threat intel no contexto.
+[[profile]]
+name = "casework"
+tools = [
+  "casemgmt.list_cases",
+  "casemgmt.get_case",
+  "casemgmt.add_case_note",
+  "casemgmt.update_case_status",
+  "logsearch.search_relative",
+]
+
+
+# ===========================================================================
 # [[quota.provider]] -- quota por analista, por conta de terceiro (ADR-0030)
 # ===========================================================================
 # **Esta secao vem inteira comentada de proposito.** Nenhum numero aqui foi

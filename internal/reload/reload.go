@@ -30,7 +30,13 @@ import (
 // roles_file is among them (design/adr/0050 §3): a reload re-reads the
 // main file and the roles file it names, so pointing roles_file at
 // another file is applied as the roles that file holds.
-var Reloadable = []string{"role", "group_to_role", "quota", "roles_file"}
+//
+// profile is among them (design/adr/0069): ToAccessPolicy builds the
+// containment profiles into the same policy a reload swaps in through
+// ApplyPolicy, so a changed [[profile]] takes effect without a restart --
+// and it must be listed here or NotReloaded would wrongly tell the operator
+// a profile change was ignored.
+var Reloadable = []string{"role", "group_to_role", "quota", "roles_file", "profile"}
 
 // RoleChange is what one role reaches before and after the reload, over
 // the tools the gateway routes now.

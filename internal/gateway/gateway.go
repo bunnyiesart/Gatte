@@ -44,6 +44,15 @@ var (
 	// the forbidden class, byte for byte, and only the trail says which
 	// gate refused (reasonSensitiveNotGranted).
 	ErrSensitiveNotGranted = errors.New("gateway: sensitive tool is not explicitly granted in a non-read role")
+	// ErrUnknownProfile means a connection selected a containment profile
+	// name the running policy does not define (design/adr/0069). It is a
+	// listing-time error: ListToolsInProfile fails the whole list with it
+	// rather than returning an empty one, so the serving surface can refuse
+	// the connection instead of letting a typo'd profile fall back to the
+	// caller's full role union -- the leak profiles exist to close. It wraps
+	// access.ErrNoSuchProfile so a caller is told the same opaque refusal a
+	// forbidden tool gets.
+	ErrUnknownProfile = fmt.Errorf("gateway: %w", access.ErrNoSuchProfile)
 	// ErrRegistryUnavailable means the Upstream Registry could not be
 	// read. Per design/adr/0004 the gateway fails closed when this
 	// happens: no tools are served, rather than serving a possibly-stale
@@ -324,6 +333,18 @@ type Caller struct {
 	// honest thing for a surface with no network peer to say. It is not a
 	// reason to refuse a call.
 	SourceAddress string
+	// Profile is the containment profile this connection selected, or empty
+	// for the unscoped connection (design/adr/0069). When set, Dispatch
+	// narrows the call by it: a tool outside the profile is refused even if
+	// the caller's roles reach it. Empty keeps the pre-profile behaviour --
+	// the caller's full role union -- which is what the bare endpoint serves.
+	//
+	// It is NOT part of identity: a caller chooses it at connect, the IdP
+	// does not attest it, and it can only ever subtract from what the
+	// attested Identity already authorizes. That is why it rides on Caller
+	// next to SourceAddress -- observed, per-connection context -- rather
+	// than on access.Identity.
+	Profile string
 }
 
 // route is one entry in the routing table: which live connection serves a

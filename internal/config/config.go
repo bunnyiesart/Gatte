@@ -97,6 +97,13 @@ type Config struct {
 	// them, and are templates only: serve never reads them, so a preset
 	// grants nothing until a role is written from it.
 	Presets []Preset `toml:"preset"`
+
+	// Profiles are the named containment allowlists a caller addresses at
+	// connect (design/adr/0069). Order is irrelevant. A profile narrows what
+	// a caller's roles already allow; it binds to no caller and grants
+	// nothing on its own, so an empty list is the ordinary state and changes
+	// nothing.
+	Profiles []Profile `toml:"profile"`
 }
 
 // Preset is one [[preset]]: a name and the namespaced tools a role created
@@ -620,6 +627,35 @@ func (s SIEM) validate() []error {
 				"an operator would write (chain:%q) would never match it", s.Chain, chain))
 	}
 	return errs
+}
+
+// Profile is a named containment allowlist, mirroring access.Profile
+// (design/adr/0069). It has the same two forms a role's grant set has -- a
+// flat namespaced Tools list and a per-backend Grants map -- and nothing
+// else: no group mapping (it binds to no caller) and no non_read (the
+// sensitive-tool class gate runs against the caller's roles, never a
+// profile). A profile only narrows what a caller's roles already allow.
+//
+//	[[profile]]
+//	name  = "triage"
+//	tools = ["logsearch.search"]
+//	  [profile.grants]
+//	  threatintel = ["*"]
+//
+// Validate applies the same structural rules to a profile as to a role: the
+// flat tools must be namespaced and hold no "UPSTREAM.*" trap, the grants
+// obey access.ValidateProfile, and a name is defined once.
+type Profile struct {
+	// Name is how a caller addresses the profile at connect. Leading or
+	// trailing whitespace is refused rather than trimmed, as on a role name.
+	Name string `toml:"name"`
+	// Tools are the namespaced tool names this profile admits, matched
+	// exactly, exactly as Role.Tools is.
+	Tools []string `toml:"tools"`
+	// Grants is the per-backend form, keyed by registered upstream name, with
+	// "*" permitted -- exactly as Role.Grants, and validated by the same
+	// rules.
+	Grants map[string][]string `toml:"grants"`
 }
 
 // Role is a named set of namespaced tools, mirroring access.Role. It
@@ -1277,6 +1313,50 @@ func (c *Config) Validate() error {
 			// person who should see it is the reviewer of that diff.
 			if granted[tool] {
 				errs = append(errs, fmt.Errorf("role %q: tool %q is listed more than once", r.Name, tool))
+			}
+			granted[tool] = true
+		}
+	}
+
+	// Profiles (design/adr/0069). The same two checks a role gets: the
+	// domain's structural rules (access.ValidateProfile, the identical
+	// grammar), and the file-level rules the domain cannot see -- that the
+	// flat tools are namespaced and hold no "UPSTREAM.*" trap, and that a
+	// name is defined once. Delegated rather than restated, for the GAB-30
+	// reason the role loop records above.
+	seenProfile := map[string]bool{}
+	for i, pf := range c.Profiles {
+		if err := access.ValidateProfile(access.Profile{Name: pf.Name, Tools: pf.Tools, Grants: pf.Grants}); err != nil {
+			errs = append(errs, fmt.Errorf("profile[%d]: %w", i, err))
+		}
+		if strings.TrimSpace(pf.Name) == "" {
+			continue
+		}
+		if seenProfile[pf.Name] {
+			errs = append(errs, fmt.Errorf("profile %q: defined more than once", pf.Name))
+		}
+		seenProfile[pf.Name] = true
+
+		granted := map[string]bool{}
+		for _, tool := range pf.Tools {
+			if strings.TrimSpace(tool) == "" {
+				continue // Already reported by ValidateProfile.
+			}
+			upstream, toolID, ok := gateway.SplitNamespaced(tool)
+			if !ok {
+				errs = append(errs, fmt.Errorf(
+					"profile %q: tool %q is not namespaced -- a profile admits UPSTREAM%sTOOL (e.g. %q), matched exactly, and there is no wildcard in this list, so this name matches nothing",
+					pf.Name, tool, gateway.NameSeparator, "casemgmt"+gateway.NameSeparator+"list_cases"))
+				continue
+			}
+			if toolID == access.GrantAll {
+				errs = append(errs, fmt.Errorf(
+					"profile %q: tool %q ends in %q, which is NOT a wildcard in `tools` -- this list is matched exactly. To admit every tool of %q, write it as a per-backend grant:\n\n    [profile.grants]\n    %s = [%q]",
+					pf.Name, tool, access.GrantAll, upstream, upstream, access.GrantAll))
+				continue
+			}
+			if granted[tool] {
+				errs = append(errs, fmt.Errorf("profile %q: tool %q is listed more than once", pf.Name, tool))
 			}
 			granted[tool] = true
 		}

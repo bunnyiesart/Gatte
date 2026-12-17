@@ -229,10 +229,21 @@ func (r Role) AllowsExplicitly(tool string) bool {
 // half alone could not prevent it -- the offending key contained no
 // separator at all.
 func (r Role) Allows(tool string) bool {
-	if slices.Contains(r.Tools, tool) {
+	return allowlistAllows(r.Tools, r.Grants, tool)
+}
+
+// allowlistAllows is the match that both [Role.Allows] and [Profile.Allows]
+// use: a flat exact-match list unioned with a per-backend grant map. It is
+// one function because the two forms are the same grammar (ADR-0016), and a
+// profile that matched tools by a second, slightly different rule than a role
+// would be a containment boundary that disagrees with the authorization it
+// sits in front of -- the exact drift this project refuses. Its guarantees
+// are the ones documented on [Role.Allows].
+func allowlistAllows(tools []string, grants map[string][]string, tool string) bool {
+	if slices.Contains(tools, tool) {
 		return true
 	}
-	for backend, ids := range r.Grants {
+	for backend, ids := range grants {
 		rest, ok := strings.CutPrefix(tool, backend+nameSeparator)
 		// rest == "" rejects "casemgmt.", which is not a tool of casemgmt
 		// but a malformed name; under GrantAll it would otherwise pass.
@@ -273,6 +284,16 @@ func (r Role) Allows(tool string) bool {
 // about the per-backend form and states why the existence question is not
 // one of them.
 func ValidateRole(r Role) error {
+	return validateAllowlist("role", r.Name, r.Tools, r.Grants)
+}
+
+// validateAllowlist is the structural check shared by [ValidateRole] and
+// [ValidateProfile]: the two forms -- a flat Tools list and a per-backend
+// Grants map -- are byte-for-byte the same grammar, so they are validated
+// once here and the only difference is the noun in the message. kind is that
+// noun ("role" or "profile"); passing it keeps a role's errors identical to
+// what they were before a profile shared this code.
+func validateAllowlist(kind, name string, tools []string, grants map[string][]string) error {
 	var errs []error
 
 	// Reject a name that isn't already trimmed rather than trimming it
@@ -280,13 +301,13 @@ func ValidateRole(r Role) error {
 	// so a trailing space produces a role no group mapping will ever
 	// resolve to -- a role that exists, looks correct in config, and grants
 	// nothing.
-	if r.Name != strings.TrimSpace(r.Name) {
-		errs = append(errs, fmt.Errorf("%w: role name %q has leading or trailing whitespace", ErrInvalidPolicy, r.Name))
+	if name != strings.TrimSpace(name) {
+		errs = append(errs, fmt.Errorf("%w: %s name %q has leading or trailing whitespace", ErrInvalidPolicy, kind, name))
 	}
-	if strings.TrimSpace(r.Name) == "" {
-		errs = append(errs, fmt.Errorf("%w: role with empty name", ErrInvalidPolicy))
+	if strings.TrimSpace(name) == "" {
+		errs = append(errs, fmt.Errorf("%w: %s with empty name", ErrInvalidPolicy, kind))
 	}
-	for _, tool := range r.Tools {
+	for _, tool := range tools {
 		// Edge whitespace is refused here for the same reason it is refused
 		// on a role name and on a grant key -- and this entry was the one
 		// place it was not, which made it the one place it costs most.
@@ -298,21 +319,22 @@ func ValidateRole(r Role) error {
 		// config describes. That is the silent-empty-grant shape GAB-30 was
 		// filed about, surviving in the oldest field of the three.
 		if tool != strings.TrimSpace(tool) {
-			errs = append(errs, fmt.Errorf("%w: role %q tool %q has leading or trailing whitespace: "+
+			errs = append(errs, fmt.Errorf("%w: %s %q tool %q has leading or trailing whitespace: "+
 				"matching is exact, so this entry would grant nothing while reading as a grant",
-				ErrInvalidPolicy, r.Name, tool))
+				ErrInvalidPolicy, kind, name, tool))
 		}
 		if strings.TrimSpace(tool) == "" {
-			errs = append(errs, fmt.Errorf("%w: role %q has an empty tool name", ErrInvalidPolicy, r.Name))
+			errs = append(errs, fmt.Errorf("%w: %s %q has an empty tool name", ErrInvalidPolicy, kind, name))
 		}
 	}
 
-	errs = append(errs, validateGrants(r)...)
+	errs = append(errs, validateGrants(kind, name, grants)...)
 
 	return errors.Join(errs...)
 }
 
-// validateGrants checks the structure of r.Grants.
+// validateGrants checks the structure of a grants map. kind and name name
+// the owner (a role or a profile) only for the error messages.
 //
 // Every rule here is structural -- it can be decided by looking at the map
 // alone. Whether a key names an upstream that exists is deliberately NOT
@@ -326,13 +348,13 @@ func ValidateRole(r Role) error {
 // problems reports them the same way every run; map iteration order would
 // otherwise shuffle the operator's error list between two runs over one
 // unchanged file.
-func validateGrants(r Role) []error {
-	if len(r.Grants) == 0 {
+func validateGrants(kind, name string, grants map[string][]string) []error {
+	if len(grants) == 0 {
 		return nil
 	}
 
-	backends := make([]string, 0, len(r.Grants))
-	for backend := range r.Grants {
+	backends := make([]string, 0, len(grants))
+	for backend := range grants {
 		backends = append(backends, backend)
 	}
 	slices.Sort(backends)
@@ -346,17 +368,17 @@ func validateGrants(r Role) []error {
 		// reaches nothing.
 		switch {
 		case strings.TrimSpace(backend) == "":
-			errs = append(errs, fmt.Errorf("%w: role %q has a grant with an empty backend name", ErrInvalidPolicy, r.Name))
+			errs = append(errs, fmt.Errorf("%w: %s %q has a grant with an empty backend name", ErrInvalidPolicy, kind, name))
 		case backend != strings.TrimSpace(backend):
-			errs = append(errs, fmt.Errorf("%w: role %q: grant backend %q has leading or trailing whitespace", ErrInvalidPolicy, r.Name, backend))
+			errs = append(errs, fmt.Errorf("%w: %s %q: grant backend %q has leading or trailing whitespace", ErrInvalidPolicy, kind, name, backend))
 		case backend == GrantAll:
 			// Refused because it reads as "every backend" and is not that.
 			// Left alone it would be a grant over a backend literally named
 			// "*", which no upstream can usefully be called -- so the file
 			// would state a fleet-wide grant and enforce nothing.
 			errs = append(errs, fmt.Errorf(
-				"%w: role %q: %q is not a valid grant backend -- there is no wildcard over backends, only over one backend's tools; name each backend you mean to grant",
-				ErrInvalidPolicy, r.Name, GrantAll))
+				"%w: %s %q: %q is not a valid grant backend -- there is no wildcard over backends, only over one backend's tools; name each backend you mean to grant",
+				ErrInvalidPolicy, kind, name, GrantAll))
 		case strings.Contains(backend, nameSeparator):
 			// Load-bearing, not cosmetic: see Role.Allows. A key with a
 			// separator in it can match a name whose real backend is a
@@ -365,36 +387,36 @@ func validateGrants(r Role) []error {
 			// separator is the other half -- so do not read this rule, or
 			// the message below, as making that reach impossible on its own.
 			errs = append(errs, fmt.Errorf(
-				"%w: role %q: grant backend %q contains %q -- a grant key is an upstream's own name, never a namespaced tool, and a key containing the separator would match tools that belong to a different backend",
-				ErrInvalidPolicy, r.Name, backend, nameSeparator))
+				"%w: %s %q: grant backend %q contains %q -- a grant key is an upstream's own name, never a namespaced tool, and a key containing the separator would match tools that belong to a different backend",
+				ErrInvalidPolicy, kind, name, backend, nameSeparator))
 		}
 
-		ids := r.Grants[backend]
+		ids := grants[backend]
 		if slices.Contains(ids, GrantAll) && len(ids) > 1 {
 			// "*" plus names is either a half-finished edit or a belief
 			// that the two compose into something narrower than "*". They
 			// do not: "*" already covers every name beside it, so the file
 			// would read as a limit and enforce none.
 			errs = append(errs, fmt.Errorf(
-				"%w: role %q: grant %q lists %q alongside %d other entr%s -- %q already grants every tool of that backend, so write it alone or drop it and name the tools",
-				ErrInvalidPolicy, r.Name, backend, GrantAll, len(ids)-1, plural(len(ids)-1, "y", "ies"), GrantAll))
+				"%w: %s %q: grant %q lists %q alongside %d other entr%s -- %q already grants every tool of that backend, so write it alone or drop it and name the tools",
+				ErrInvalidPolicy, kind, name, backend, GrantAll, len(ids)-1, plural(len(ids)-1, "y", "ies"), GrantAll))
 		}
 
 		seen := make(map[string]bool, len(ids))
 		for _, id := range ids {
 			switch {
 			case strings.TrimSpace(id) == "":
-				errs = append(errs, fmt.Errorf("%w: role %q: grant %q has an empty tool id", ErrInvalidPolicy, r.Name, backend))
+				errs = append(errs, fmt.Errorf("%w: %s %q: grant %q has an empty tool id", ErrInvalidPolicy, kind, name, backend))
 				continue
 			case id != strings.TrimSpace(id):
-				errs = append(errs, fmt.Errorf("%w: role %q: grant %q lists tool id %q with leading or trailing whitespace", ErrInvalidPolicy, r.Name, backend, id))
+				errs = append(errs, fmt.Errorf("%w: %s %q: grant %q lists tool id %q with leading or trailing whitespace", ErrInvalidPolicy, kind, name, backend, id))
 				continue
 			case id == GrantAll:
 				continue
 			case strings.Contains(id, nameSeparator):
 				errs = append(errs, fmt.Errorf(
-					"%w: role %q: grant %q lists %q, which contains %q -- inside a grant a tool is named as its own backend names it, not namespaced, because the key above already says which backend it is on",
-					ErrInvalidPolicy, r.Name, backend, id, nameSeparator))
+					"%w: %s %q: grant %q lists %q, which contains %q -- inside a grant a tool is named as its own backend names it, not namespaced, because the key above already says which backend it is on",
+					ErrInvalidPolicy, kind, name, backend, id, nameSeparator))
 				continue
 			}
 			// Harmless to the decision, which is a membership test -- which
@@ -402,7 +424,7 @@ func validateGrants(r Role) []error {
 			// almost always a paste or a half-finished rename, and the
 			// person who should see it is the reviewer of that diff.
 			if seen[id] {
-				errs = append(errs, fmt.Errorf("%w: role %q: grant %q lists tool id %q more than once", ErrInvalidPolicy, r.Name, backend, id))
+				errs = append(errs, fmt.Errorf("%w: %s %q: grant %q lists tool id %q more than once", ErrInvalidPolicy, kind, name, backend, id))
 			}
 			seen[id] = true
 		}
@@ -464,6 +486,12 @@ func ValidateGroupName(group string) error {
 type Policy struct {
 	roles       map[string]Role
 	groupToRole map[string]string
+	// profiles are the named containment allowlists a caller addresses at
+	// connect (design/adr/0069). They are NOT keyed by group and bind to no
+	// caller (ADR-0008): a profile is a recorte any caller may select, and
+	// selecting one can only NARROW what that caller's roles already allow.
+	// The profile-aware methods live in profile.go.
+	profiles map[string]Profile
 }
 
 // NewPolicy builds a Policy from the defined roles and a mapping of IdP
@@ -474,6 +502,25 @@ type Policy struct {
 // time: a typo in a group mapping should fail at startup, loudly, not
 // silently deny a real analyst their tools during an incident.
 func NewPolicy(roles []Role, groupToRole map[string]string) (*Policy, error) {
+	return NewPolicyWithProfiles(roles, groupToRole, nil)
+}
+
+// NewPolicyWithProfiles builds a Policy that also carries the named
+// containment profiles of design/adr/0069.
+//
+// It is a second constructor rather than a widened NewPolicy signature so
+// that every existing caller -- the request path never passes profiles, and
+// most of them are tests -- stays unchanged, and the only production caller
+// that has profiles (config.ToAccessPolicy) is the only one that names them.
+//
+// Each profile is validated like a role (same grammar, [ValidateProfile]),
+// refused on a duplicate name, and deep-cloned so the policy never shares a
+// backing slice or map with the caller -- the aliasing guard documented on
+// Policy. A profile is deliberately NOT required to reference a role or a
+// registered backend: like a grant, it may be written before the backend it
+// scopes exists, and it only ever narrows a caller's existing authorization,
+// so a profile naming a tool no role grants simply serves nothing under it.
+func NewPolicyWithProfiles(roles []Role, groupToRole map[string]string, profiles []Profile) (*Policy, error) {
 	byName := make(map[string]Role, len(roles))
 	for _, r := range roles {
 		if err := ValidateRole(r); err != nil {
@@ -500,7 +547,18 @@ func NewPolicy(roles []Role, groupToRole map[string]string) (*Policy, error) {
 		mapping[group] = roleName
 	}
 
-	return &Policy{roles: byName, groupToRole: mapping}, nil
+	byProfile := make(map[string]Profile, len(profiles))
+	for _, pf := range profiles {
+		if err := ValidateProfile(pf); err != nil {
+			return nil, err
+		}
+		if _, dup := byProfile[pf.Name]; dup {
+			return nil, fmt.Errorf("%w: duplicate profile %q", ErrInvalidPolicy, pf.Name)
+		}
+		byProfile[pf.Name] = Profile{Name: pf.Name, Tools: slices.Clone(pf.Tools), Grants: cloneGrants(pf.Grants)}
+	}
+
+	return &Policy{roles: byName, groupToRole: mapping, profiles: byProfile}, nil
 }
 
 // RolesFor returns the roles an identity holds, resolved from its group

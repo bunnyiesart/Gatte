@@ -134,12 +134,12 @@ itself is fine." and exits 0.
 
 If your operator defined profiles, you can add a second Gatte entry that
 connects to one. A profile serves only its own tools, so you keep incompatible
-work in separate sessions -- for example enrichment and case data never share
-one context. Add the entry with the profile URL, which is the gateway URL plus
-`/p/NAME`:
+work in separate sessions -- for example a tool that reads data and a tool that
+sends it elsewhere never share one context. Add the entry with the profile URL,
+which is the gateway URL plus `/p/NAME`:
 
 ```
-claude mcp add --transport http gatte-triage https://GATEWAY/mcp/p/triage
+claude mcp add --transport http gatte-reader https://GATEWAY/mcp/p/reader
 ```
 
 Each profile entry is its own connection. Enable the one your current task

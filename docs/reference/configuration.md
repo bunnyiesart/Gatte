@@ -276,7 +276,7 @@ roles already allow. It binds to no caller (no group, no `non_read`) and grants
 nothing on its own.
 
 A caller addresses a profile at the gateway URL with `/p/NAME`, for example
-`https://GATEWAY/mcp/p/triage`. In Claude Code each profile is a separate MCP
+`https://GATEWAY/mcp/p/reader`. In Claude Code each profile is a separate MCP
 server entry, so separate connections are separate model contexts. The bare URL
 (`https://GATEWAY/mcp`) still serves the full role union; a URL naming an
 undefined profile is refused, never widened to the union.

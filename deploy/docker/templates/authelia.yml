@@ -48,8 +48,8 @@ access_control:
 session:
   name: 'authelia_session'
   secret: {{ secret "/gatte/authelia/secrets/session.secret" }}
-  expiration: '1 hour'
-  inactivity: '30 minutes'
+  expiration: '1 month'
+  inactivity: '1 month'
   cookies:
     - domain: '@SESSION_DOMAIN@'
       authelia_url: '@IDP_URL@'
@@ -82,13 +82,13 @@ identity_providers:
         use: 'sig'
         key: {{ secret "/gatte/authelia/secrets/oidc.jwks.main.pem" | mindent 10 "|" | msquote }}
     enable_client_debug_messages: false
-    # Short access tokens; the refresh token lasts one shift.
+    # Short access tokens; the refresh token lasts a month.
     lifespans:
       custom:
         mcp_short:
           access_token: '10m'
           id_token: '10m'
-          refresh_token: '8h'
+          refresh_token: '1 month'
           authorize_code: '1m'
     # Without this policy the access token carries no groups claim, and the
     # gateway would authenticate everyone and authorise nobody.

@@ -97,7 +97,7 @@ func TestRegistriesHoldTheTwoTabsAndTheirParts(t *testing.T) {
 	}{
 		{ids(len(s), func(i int) string { return s[i].ID }), []string{"servers", "users"}},
 		{ids(len(d), func(i int) string { return d[i].ID }), []string{"tools", "secrets", "maintenance"}},
-		{ids(len(u), func(i int) string { return u[i].ID }), []string{"people", "roles"}},
+		{ids(len(u), func(i int) string { return u[i].ID }), []string{"people", "roles", "profiles"}},
 	} {
 		if !slices.Equal(c.got, c.want) {
 			t.Errorf("registry order %v, want %v", c.got, c.want)

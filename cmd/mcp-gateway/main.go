@@ -102,6 +102,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return cmdQuota(rest, stdout, stderr)
 	case "access":
 		return cmdAccess(rest, stdout, stderr)
+	case "profile":
+		return cmdProfile(rest, stdout, stderr)
 	case "maintenance":
 		return cmdMaintenance(rest, stdout, stderr)
 	case "reload":
@@ -148,6 +150,7 @@ Commands:
   audit        Read the audit trail.
   quota        Show the declared limits and what each analyst has spent.
   access       Block or unblock one analyst at once, or list who is blocked.
+  profile      Create, show, edit or delete a security containment profile.
   maintenance  Announce planned maintenance of the whole gateway, or list it.
   reload       Apply [[role]], [group_to_role] and [quota] to the running gateway.
   hold         List sensitive calls held for a decision, or approve or deny one.

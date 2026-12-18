@@ -17,6 +17,7 @@ var Commands = []Command{
 	{"audit", "Read the audit trail."},
 	{"quota", "Show the limits and what each analyst has spent."},
 	{"access", "Block or unblock one analyst, or list who is blocked."},
+	{"profile", "Create, show, edit or delete a containment profile."},
 	{"maintenance", "Announce planned maintenance, or list it."},
 	{"reload", "Apply the roles file and quota to the running gateway."},
 	{"hold", "List, approve or deny sensitive calls held for a decision."},

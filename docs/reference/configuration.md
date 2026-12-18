@@ -281,6 +281,11 @@ server entry, so separate connections are separate model contexts. The bare URL
 (`https://GATEWAY/mcp`) still serves the full role union; a URL naming an
 undefined profile is refused, never widened to the union.
 
+Create and edit profiles with `mcp-gateway profile` (list, show, add, edit, rm),
+or in the web console and the TUI under Users. All three take the same path --
+they splice the roles file in place and validate before writing -- and a write
+is not applied until `mcp-gateway reload`.
+
 | Key | Type | Default | Required | Constraints and meaning |
 |---|---|---|---|---|
 | `name` | string | none | yes | How a caller addresses the profile (`/p/NAME`). Unique among profiles; not empty; no leading or trailing whitespace. |

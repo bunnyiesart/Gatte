@@ -194,17 +194,19 @@ func (b RoleBlock) Cover(server, tool string, sensitive bool) Coverage {
 type SpliceStatus int
 
 const (
-	SpliceChanged     SpliceStatus = iota // the file text changed
-	SpliceNoRole                          // no [[role]] of that name
-	SpliceAlready                         // already in the asked-for state
-	SpliceWildcard                        // reached only by a "*" grant; not editable one tool at a time
-	SpliceNeedNonRead                     // a sensitive grant onto a role that is not non_read
-	SpliceRoleExists                      // a [[role]] of that name is already defined
-	SpliceNoPreset                        // no [[preset]] of that name
-	SpliceGroupTaken                      // the group is already mapped in [group_to_role]
-	SpliceBadName                         // empty, edge whitespace, or a character a TOML string here cannot carry
-	SpliceNothingSafe                     // the preset has no tool a grant can reach; no role written
-	SpliceUnsupported                     // the file writes roles, presets or groups in a form this editor does not read
+	SpliceChanged       SpliceStatus = iota // the file text changed
+	SpliceNoRole                            // no [[role]] of that name
+	SpliceAlready                           // already in the asked-for state
+	SpliceWildcard                          // reached only by a "*" grant; not editable one tool at a time
+	SpliceNeedNonRead                       // a sensitive grant onto a role that is not non_read
+	SpliceRoleExists                        // a [[role]] of that name is already defined
+	SpliceNoPreset                          // no [[preset]] of that name
+	SpliceGroupTaken                        // the group is already mapped in [group_to_role]
+	SpliceBadName                           // empty, edge whitespace, or a character a TOML string here cannot carry
+	SpliceNothingSafe                       // the preset has no tool a grant can reach; no role written
+	SpliceUnsupported                       // the file writes roles, presets or groups in a form this editor does not read
+	SpliceNoProfile                         // no [[profile]] of that name (design/adr/0069)
+	SpliceProfileExists                     // a [[profile]] of that name is already defined
 )
 
 // GrantSafeTool adds tool id `tool` to the [role.grants] of `server`, the

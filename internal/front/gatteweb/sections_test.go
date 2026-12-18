@@ -55,15 +55,16 @@ func TestRolesSlot_EditableOrReadOnlyNeverBoth(t *testing.T) {
 	}
 }
 
-// The Users tab has two sections, People and Roles (design/adr/0061 §4): the
-// blocklist stays in the CLI.
-func TestUsersSections_PeopleAndRolesOnly(t *testing.T) {
+// The Users tab has People, Roles and Profiles (design/adr/0061 §4,
+// design/adr/0069): the blocklist stays in the CLI. roles-view is the
+// read-only stand-in for roles when the console cannot edit it.
+func TestUsersSections_PeopleRolesProfiles(t *testing.T) {
 	var ids []string
 	for _, s := range orderedUsersSections() {
 		ids = append(ids, s.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"people", "roles", "roles-view"}; !slices.Equal(ids, want) {
+	if want := []string{"people", "profiles", "roles", "roles-view"}; !slices.Equal(ids, want) {
 		t.Fatalf("Users sections = %v, want %v", ids, want)
 	}
 }

@@ -70,8 +70,8 @@ func TestProfileCLILifecycle(t *testing.T) {
 		t.Fatalf("edit remove: code=%d out=%q", code, out)
 	}
 	code, out, _ = runProfile("show", "reader")
-	if strings.Contains(out, "casemgmt.list_cases") || !strings.Contains(out, "logsearch.search_relative") {
-		t.Fatalf("show after remove still has the removed tool: %q", out)
+	if code != exitOK || strings.Contains(out, "casemgmt.list_cases") || !strings.Contains(out, "logsearch.search_relative") {
+		t.Fatalf("show after remove still has the removed tool: code=%d out=%q", code, out)
 	}
 
 	// rm needs -yes
@@ -84,8 +84,8 @@ func TestProfileCLILifecycle(t *testing.T) {
 		t.Fatalf("rm -yes: code=%d out=%q", code, out)
 	}
 	code, out, _ = runProfile("list")
-	if strings.Contains(out, "reader") {
-		t.Fatalf("profile still listed after rm: %q", out)
+	if code != exitOK || strings.Contains(out, "reader") {
+		t.Fatalf("profile still listed after rm: code=%d out=%q", code, out)
 	}
 }
 

@@ -237,6 +237,13 @@ const (
 	// reasonForbidden means the caller is known and their roles do not
 	// reach this tool.
 	reasonForbidden = "forbidden"
+	// reasonOutsideProfile means the caller's roles DO reach this tool, but
+	// the containment profile this connection selected does not admit it
+	// (design/adr/0069). Distinct from reasonForbidden on purpose: the caller
+	// is authorized -- what refused them is the profile boundary, which is the
+	// row an operator reads when a session scoped to "triage" tries a casework
+	// tool. An unknown profile name lands here too, having failed closed.
+	reasonOutsideProfile = "outside selected profile"
 	// reasonQuarantined means the tool exists and is not approved, or was
 	// approved and has since changed.
 	reasonQuarantined = "quarantined"
@@ -2069,6 +2076,29 @@ func (g *Gateway) resolveEnv(ctx context.Context, entry registry.UpstreamServer)
 // empty tool list and a broken approval store must not look the same to an
 // operator.
 func (g *Gateway) ListTools(ctx context.Context, id access.Identity) ([]ToolDef, error) {
+	return g.listTools(ctx, id, "")
+}
+
+// ListToolsInProfile is ListTools scoped to a containment profile
+// (design/adr/0069): the tools id may use that the named profile also admits.
+//
+// It is what the client-facing surface calls for a connection that selected a
+// profile, and the enforcement is end to end with Dispatch's: a tool outside
+// the profile is absent here AND refused on call, exactly as a tool outside
+// the caller's roles is. The profile only narrows -- every tool it yields is
+// one ListTools would also have yielded -- so a profile can never surface a
+// tool the caller's roles do not grant.
+//
+// An unknown profile fails the whole call with ErrUnknownProfile rather than
+// returning an empty list: a connection addressing a profile nobody defined
+// must be refused, never silently widened to the full role union, which is the
+// leak profiles close. profile == "" is the unscoped list and is identical to
+// ListTools.
+func (g *Gateway) ListToolsInProfile(ctx context.Context, id access.Identity, profile string) ([]ToolDef, error) {
+	return g.listTools(ctx, id, profile)
+}
+
+func (g *Gateway) listTools(ctx context.Context, id access.Identity, profile string) ([]ToolDef, error) {
 	// First, before the suspension answer: a blocked subject learns nothing
 	// about the fleet, not even that it is suspended (ADR-0031). Not
 	// audited here, because it never refuses a request the serving adapter
@@ -2092,6 +2122,16 @@ func (g *Gateway) ListTools(ctx context.Context, id access.Identity) ([]ToolDef,
 	// must not produce a list no policy ever granted (design/adr/0044).
 	policy := g.controls.Load().policy
 
+	// A selected profile that no longer exists fails the whole list rather
+	// than returning an empty one -- the fail-closed rule the empty-vs-broken
+	// cases above follow (design/adr/0069). The serving surface refuses the
+	// connection before this, so reaching here means a reload dropped the
+	// profile mid-session; either way the caller is not quietly handed the
+	// full union.
+	if profile != "" && !policy.HasProfile(profile) {
+		return nil, fmt.Errorf("%w: %q", ErrUnknownProfile, profile)
+	}
+
 	names := make([]string, 0, len(routes))
 	for name := range routes {
 		names = append(names, name)
@@ -2102,6 +2142,14 @@ func (g *Gateway) ListTools(ctx context.Context, id access.Identity) ([]ToolDef,
 	for _, name := range names {
 		rt := routes[name]
 		if err := policy.Authorize(id, name); err != nil {
+			continue
+		}
+		// The profile boundary, after the role gate and before quarantine: a
+		// tool the caller's roles reach but the selected profile does not admit
+		// is left out, exactly as an unauthorized one is, so the profiled list
+		// equals what a profiled Dispatch would serve (design/adr/0069). When
+		// no profile is selected this is a no-op and the list is the union.
+		if profile != "" && !policy.ProfileAdmits(profile, name) {
 			continue
 		}
 		switch _, err := g.admit(ctx, policy, id, name, rt); {
@@ -2306,6 +2354,20 @@ func (g *Gateway) Dispatch(ctx context.Context, c Caller, namespacedTool string,
 	if err := ctl.policy.Authorize(c.Identity, namespacedTool); err != nil {
 		g.auditRefusal(ctx, c, namespacedTool, rt.route.upstream, reasonForbidden)
 		return Result{}, err
+	}
+
+	// The containment boundary (design/adr/0069), after the role gate so the
+	// two refusals stay distinct on the trail: a connection that selected a
+	// profile may call only what that profile admits, even for a tool its
+	// roles reach. An unknown profile name fails closed here too -- ProfileAdmits
+	// is false for it -- so a connection addressing a profile a reload dropped
+	// mid-session is refused, not widened to the union. Empty profile is the
+	// unscoped call and skips this.
+	if c.Profile != "" && !ctl.policy.ProfileAdmits(c.Profile, namespacedTool) {
+		g.auditRefusal(ctx, c, namespacedTool, rt.route.upstream, reasonOutsideProfile)
+		// Wraps access.ErrForbidden: at the boundary this is the forbidden
+		// class, byte for byte, and only the trail says it was the profile.
+		return Result{}, fmt.Errorf("%w: %q may not call %q in profile %q", access.ErrForbidden, c.Identity.Subject, namespacedTool, c.Profile)
 	}
 
 	sensitive, err := g.admit(ctx, ctl.policy, c.Identity, namespacedTool, rt)

@@ -564,6 +564,17 @@ func (h *harness) restart() {
 	h.t.Cleanup(func() { gw.Close() })
 }
 
+// applyPolicy swaps the running policy, reusing the quota gate the harness
+// was built with. It is how a profile test installs a policy carrying
+// [[profile]] entries after Connect, the same path a reload takes
+// (design/adr/0044, design/adr/0069).
+func (h *harness) applyPolicy(policy *access.Policy) {
+	h.t.Helper()
+	if err := h.gw.ApplyPolicy(context.Background(), policy, h.cfg.Quota); err != nil {
+		h.t.Fatalf("ApplyPolicy: %v", err)
+	}
+}
+
 // register adds a stdio upstream to the fake registry, naming the
 // environment variables its credentials live under.
 func (h *harness) register(name string, envVarNames ...string) {

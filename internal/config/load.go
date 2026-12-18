@@ -408,7 +408,23 @@ func (c *Config) ToAccessPolicy() (*access.Policy, error) {
 		roles = append(roles, access.Role{Name: r.Name, Tools: slices.Clone(r.Tools), Grants: grants, NonRead: r.NonRead})
 	}
 
-	policy, err := access.NewPolicy(roles, c.GroupToRole)
+	profiles := make([]access.Profile, 0, len(c.Profiles))
+	for _, pf := range c.Profiles {
+		// Deep-clone Tools and Grants for the same reason the roles are:
+		// access.NewPolicyWithProfiles clones too, but doing it here keeps
+		// this function safe even if that guarantee ever changes, and a
+		// shallow Grants copy would share every value slice (design/adr/0069).
+		var grants map[string][]string
+		if pf.Grants != nil {
+			grants = make(map[string][]string, len(pf.Grants))
+			for backend, ids := range pf.Grants {
+				grants[backend] = slices.Clone(ids)
+			}
+		}
+		profiles = append(profiles, access.Profile{Name: pf.Name, Tools: slices.Clone(pf.Tools), Grants: grants})
+	}
+
+	policy, err := access.NewPolicyWithProfiles(roles, c.GroupToRole, profiles)
 	if err != nil {
 		return nil, fmt.Errorf("config: building access policy: %w", err)
 	}

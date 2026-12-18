@@ -130,6 +130,23 @@ itself is fine." and exits 0.
   sentence saying what happened and what to do, instead of "internal
   error" ([Troubleshoot a connection](troubleshoot-a-connection.md#a-call-is-refused)).
 
+## Connect to a profile
+
+If your operator defined profiles, you can add a second Gatte entry that
+connects to one. A profile serves only its own tools, so you keep incompatible
+work in separate sessions -- for example a tool that reads data and a tool that
+sends it elsewhere never share one context. Add the entry with the profile URL,
+which is the gateway URL plus `/p/NAME`:
+
+```
+claude mcp add --transport http gatte-reader https://GATEWAY/mcp/p/reader
+```
+
+Each profile entry is its own connection. Enable the one your current task
+needs. The plain `gatte` entry still gives you every tool your roles reach; a
+URL naming a profile that does not exist is refused. Ask your operator which
+profiles exist and what each is for.
+
 ## Ask Gatte how things are
 
 `gatte.status` is the only authoritative source of Gatte's state. It

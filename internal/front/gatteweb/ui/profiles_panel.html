@@ -1,0 +1,30 @@
+{{define "profiles_panel"}}
+{{$base := .Base}}
+<section>
+  <div class="section-head">
+    <h2>Profiles</h2>
+    {{if .Loaded}}<a class="btn small" href="{{$base}}/users/profiles/new">New profile</a>{{end}}
+  </div>
+  {{if .Problem}}
+  <div class="notice error" role="note">{{template "warn"}}<pre>{{vistext .Problem}}</pre></div>
+  {{else if not .Loaded}}
+  <div class="group empty-state"><p><b>The roles file could not be read.</b></p></div>
+  {{else if .Profiles}}
+  <div class="group">
+    <table class="list">
+      <thead><tr><th>Profile</th><th>Tools</th></tr></thead>
+      <tbody>
+      {{range .Profiles}}
+        <tr>
+          <td class="t-title" data-label="Profile"><a class="cell-link" href="{{$base}}{{.Href}}"><b>{{vis .Name}}</b></a></td>
+          <td class="t-sub2 num" data-label="Tools">{{.Tools}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="group empty-state"><p><b>No profiles.</b> A profile serves a connection only its own tools. Create one to split what a session can reach.</p></div>
+  {{end}}
+</section>
+{{end}}

@@ -23,7 +23,7 @@ original, with the reasoning behind each key, is
 
 | Keys | How to apply | Takes effect |
 |---|---|---|
-| `[[role]]` (`tools`, `non_read`), `[role.grants]`, `[group_to_role]`, `roles_file` and the file it names, `[[quota.provider]]`, `quota.free_tools` | `mcp-gateway reload` (or `SIGHUP`) | `serve`'s next call; a client sees tools it gained after it reconnects |
+| `[[role]]` (`tools`, `non_read`), `[role.grants]`, `[[profile]]` and `[profile.grants]`, `[group_to_role]`, `roles_file` and the file it names, `[[quota.provider]]`, `quota.free_tools` | `mcp-gateway reload` (or `SIGHUP`) | `serve`'s next call; a client sees tools it gained after it reconnects |
 | `signer.key_file` | nothing | the next `sign` run |
 | `[connect]`, `[idp]`, `admin.console_manages` | nothing | the management backend's next operation |
 | `admin.operator_group`, `admin.account_group` | restart the management backend | when `admin` next starts (a socket-activated backend exits after 5 minutes idle) |
@@ -265,6 +265,42 @@ naming no registered backend loads, grants nothing, and is logged by
 | Key | Type | Default | Required | Constraints and meaning |
 |---|---|---|---|---|
 | `"GROUP"` | string | none | no | The key is the exact value in the `groups_claim` claim; the value is a `[[role]]` name. A mapping to an undefined role, an empty group and a group with edge whitespace are refused. A group with no mapping is ignored. A caller with no mapped group has no role and can call nothing. |
+
+## [[profile]]
+
+A profile is a containment boundary a caller selects when it connects
+(`design/adr/0069`). Connecting to a profile serves ONLY that profile's tools,
+so capabilities that should not share a session do not. A profile only narrows:
+the tools a connection gets are the ones the profile admits AND the caller's
+roles already allow. It binds to no caller (no group, no `non_read`) and grants
+nothing on its own.
+
+A caller addresses a profile at the gateway URL with `/p/NAME`, for example
+`https://GATEWAY/mcp/p/reader`. In Claude Code each profile is a separate MCP
+server entry, so separate connections are separate model contexts. The bare URL
+(`https://GATEWAY/mcp`) still serves the full role union; a URL naming an
+undefined profile is refused, never widened to the union.
+
+Create and edit profiles with `mcp-gateway profile` (list, show, add, edit, rm),
+or in the web console and the TUI under Users. All three take the same path --
+they splice the roles file in place and validate before writing -- and a write
+is not applied until `mcp-gateway reload`.
+
+| Key | Type | Default | Required | Constraints and meaning |
+|---|---|---|---|---|
+| `name` | string | none | yes | How a caller addresses the profile (`/p/NAME`). Unique among profiles; not empty; no leading or trailing whitespace. |
+| `tools` | list of strings | `[]` | no | Namespaced names, `BACKEND.TOOL`, matched exactly, as in a role's `tools`. No wildcard (`.*`); no un-namespaced, empty, edge-whitespace or repeated name. |
+
+### [profile.grants]
+
+Per-backend grants inside one `[[profile]]`, with the same grammar and the same
+refusals as `[role.grants]`: the key is a registered backend name, the values
+its tool ids without the namespace, and `["*"]` admits every tool the backend
+advertises. The `tools` and `[profile.grants]` forms are unioned within the
+profile.
+
+Reloadable with `[[role]]`: a changed `[[profile]]` applies on the next
+connection without a restart.
 
 ## [[preset]]
 

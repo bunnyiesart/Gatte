@@ -346,6 +346,7 @@ func (s *Server) putRoles(w http.ResponseWriter, r *http.Request) {
 func validateRoles(text string) error {
 	var doc struct {
 		Roles       []config.Role     `toml:"role"`
+		Profiles    []config.Profile  `toml:"profile"`
 		GroupToRole map[string]string `toml:"group_to_role"`
 	}
 	if _, err := toml.Decode(text, &doc); err != nil {
@@ -357,6 +358,13 @@ func validateRoles(text string) error {
 		}
 		if r.NonRead && len(r.Tools) == 0 {
 			return fmt.Errorf("role %q: non_read = true but `tools` is empty", r.Name)
+		}
+	}
+	// Profiles are validated the same way the real backend does (design/adr/0069),
+	// so a front cannot write a profile production would refuse.
+	for _, p := range doc.Profiles {
+		if err := access.ValidateProfile(access.Profile{Name: p.Name, Tools: p.Tools, Grants: p.Grants}); err != nil {
+			return err
 		}
 	}
 	return nil

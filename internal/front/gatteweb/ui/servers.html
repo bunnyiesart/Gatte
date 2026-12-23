@@ -36,6 +36,7 @@
   {{else if not $.Error}}
   <div class="group empty-state"><p><b>No backends yet.</b> {{if .Manages}}Add one with <b>Add a backend</b>, or register{{else}}Register{{end}} one with <code>mcp-gateway upstream register</code>, then approve its configuration.</p></div>
   {{end}}
+  <p class="caption">Config approved means an operator signed this backend's exact configuration &mdash; its URL or command, its arguments and the names of its secrets &mdash; with the gateway key. It is the condition for serving the entry. It does not say the server or its tools can be trusted: whether each tool is served is decided separately, by approving and clearing that tool on its page.</p>
 </section>
 {{end}}
 {{template "bottom" .}}

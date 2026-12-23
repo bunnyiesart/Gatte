@@ -10,12 +10,12 @@ import (
 )
 
 // The console's top tabs, for every console: MCP Servers / APIs, Holds
-// (design/adr/0066) and Users. Everything else is a panel of the
+// (design/adr/0066) and Users & Access. Everything else is a panel of the
 // server-detail page or a section of the Users tab, registered without a
 // NavItem. The current page is marked. Holds always lists; the page itself
 // reports when the feature is off.
 func TestNavFor_TheTopTabs(t *testing.T) {
-	want := []string{"MCP Servers / APIs", "Holds", "Users"}
+	want := []string{"MCP Servers / APIs", "Holds", "Users & Access"}
 	for _, caps := range []Capabilities{{}, {Manages: true}, {Root: true}, {Manages: true, Root: true}} {
 		var labels []string
 		current := ""
@@ -28,8 +28,8 @@ func TestNavFor_TheTopTabs(t *testing.T) {
 		if !slices.Equal(labels, want) {
 			t.Errorf("caps %+v: nav = %v, want %v", caps, labels, want)
 		}
-		if current != "Users" {
-			t.Errorf("caps %+v: current = %q, want Users", caps, current)
+		if current != "Users & Access" {
+			t.Errorf("caps %+v: current = %q, want Users & Access", caps, current)
 		}
 	}
 }
@@ -55,16 +55,17 @@ func TestRolesSlot_EditableOrReadOnlyNeverBoth(t *testing.T) {
 	}
 }
 
-// The Users tab has People, Roles and Profiles (design/adr/0061 §4,
-// design/adr/0069): the blocklist stays in the CLI. roles-view is the
-// read-only stand-in for roles when the console cannot edit it.
-func TestUsersSections_PeopleRolesProfiles(t *testing.T) {
+// The Users tab has People, Roles, Profiles and Quota (design/adr/0061 §4,
+// design/adr/0069, design/adr/0071): the blocklist stays in the CLI. roles-view
+// is the read-only stand-in for roles when the console cannot edit it; quota is
+// the read-only usage section.
+func TestUsersSections_PeopleRolesProfilesQuota(t *testing.T) {
 	var ids []string
 	for _, s := range orderedUsersSections() {
 		ids = append(ids, s.ID)
 	}
 	slices.Sort(ids)
-	if want := []string{"people", "profiles", "roles", "roles-view"}; !slices.Equal(ids, want) {
+	if want := []string{"people", "profiles", "quota", "roles", "roles-view"}; !slices.Equal(ids, want) {
 		t.Fatalf("Users sections = %v, want %v", ids, want)
 	}
 }

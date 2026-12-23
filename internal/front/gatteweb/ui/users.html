@@ -1,14 +1,14 @@
 {{template "top" .}}
 {{with .Data}}
 <div class="head">
-  <h1>Users</h1>
+  <h1>Users &amp; Access</h1>
 </div>
 
 {{range .Sections}}
 {{.HTML}}
 {{else}}
 <section>
-  <div class="group empty-state"><p><b>People and roles appear here.</b></p></div>
+  <div class="group empty-state"><p><b>People, roles and quota appear here.</b></p></div>
 </section>
 {{end}}
 {{end}}

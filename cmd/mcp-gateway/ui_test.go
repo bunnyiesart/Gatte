@@ -93,15 +93,16 @@ func TestUI_TheRootAndTheReplacedPagesRedirect(t *testing.T) {
 	_, s, cookie := newUITest(t)
 	for target, want := range map[string]string{
 		"/": "/servers", "/upstreams": "/servers", "/upstreams/show?name=edr": "/servers/edr",
-		"/secrets": "/vault", "/roles": "/users",
+		"/secrets": "/vault", "/roles": "/users", "/quota": "/users",
 	} {
 		w := uiDo(s, "GET", target, nil, cookie, nil)
 		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != s.session+want {
 			t.Errorf("GET %s: %d Location=%q, want 303 to %s", target, w.Code, w.Header().Get("Location"), s.session+want)
 		}
 	}
-	// Audit and Quota left the console (design/adr/0056, 0057).
-	for _, target := range []string{"/audit", "/audit/export?format=csv", "/quota"} {
+	// Audit left the console (design/adr/0056); Quota now redirects to Users &
+	// Access (design/adr/0071).
+	for _, target := range []string{"/audit", "/audit/export?format=csv"} {
 		if w := uiDo(s, "GET", target, nil, cookie, nil); w.Code != http.StatusNotFound {
 			t.Errorf("GET %s: %d, want 404", target, w.Code)
 		}
@@ -117,8 +118,8 @@ func TestUI_TheHeaderNamesTheOperatorAndTheNavHasTheTopTabs(t *testing.T) {
 	}
 	nav := body[strings.Index(body, `<nav aria-label="Console">`):]
 	nav = nav[:strings.Index(nav, "</nav>")]
-	// MCP Servers / APIs, Holds (design/adr/0066) and Users.
-	if strings.Count(nav, "<a ") != 3 || !strings.Contains(nav, "MCP Servers / APIs") || !strings.Contains(nav, ">Holds<") || !strings.Contains(nav, ">Users<") {
+	// MCP Servers / APIs, Holds (design/adr/0066) and Users & Access (design/adr/0071).
+	if strings.Count(nav, "<a ") != 3 || !strings.Contains(nav, "MCP Servers / APIs") || !strings.Contains(nav, ">Holds<") || !strings.Contains(nav, ">Users &amp; Access<") {
 		t.Errorf("the nav is not the expected three tabs:\n%s", nav)
 	}
 }

@@ -1,9 +1,10 @@
 package gatteweb
 
-// Tab 2 of the revised console (design/adr/0051): "Users". One page, two
-// sections, each with its own socket gate: People/accounts (root) and Roles
-// (accounts socket). Blocking a subject is not on this tab: it stays in the
-// CLI (design/adr/0061 §4), and Offboard places the block it needs.
+// Tab 2 of the revised console (design/adr/0051, 0071): "Users & Access". One
+// page of sections, each with its own gate: People/accounts and Roles/Profiles
+// on the accounts socket, Quota (read-only) on the operator socket. Blocking a
+// subject is not on this tab: it stays in the CLI (design/adr/0061 §4), and
+// Offboard places the block it needs.
 //
 // This file is the tab's container: it ranges over the UsersSection registry
 // (sections.go) and embeds each registered section in order; each section
@@ -28,7 +29,7 @@ func (f *Front) usersPage(w http.ResponseWriter, r *http.Request) {
 	me, _ := f.op.WhoAmI(r.Context())
 	caps := Capabilities{Manages: slices.Contains(me.Features, adminapi.FeatureConsoleManages), Root: f.acc != nil}
 	secs, errs := f.usersSections(r, caps)
-	f.render(w, r, "users", "Users", page{Data: usersData{Sections: secs, Root: caps.Root}, Error: strings.Join(errs, "\n")})
+	f.render(w, r, "users", "Users & Access", page{Data: usersData{Sections: secs, Root: caps.Root}, Error: strings.Join(errs, "\n")})
 }
 
 // usersSections renders every registered Users section whose Show allows the

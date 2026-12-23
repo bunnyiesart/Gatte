@@ -1,0 +1,32 @@
+{{define "quota_panel"}}
+<section>
+  <div class="section-head">
+    <h2>Quota</h2>
+  </div>
+  {{if .Problem}}
+  <div class="notice error" role="note">{{template "warn"}}<pre>{{vistext .Problem}}</pre></div>
+  {{else if not .Loaded}}
+  <div class="group empty-state"><p><b>Quota could not be read.</b></p></div>
+  {{else if .Rows}}
+  <div class="group">
+    <table class="list">
+      <thead><tr><th>Analyst</th><th>Account</th><th>Window</th><th>Used</th><th>Limit</th></tr></thead>
+      <tbody>
+      {{range .Rows}}
+        <tr>
+          <td class="t-title" data-label="Analyst"><b>{{vis .Analyst}}</b></td>
+          <td class="mono t-sub" data-label="Account">{{vis .Account}}</td>
+          <td class="mono t-sub" data-label="Window">{{.Window}}</td>
+          <td class="num" data-label="Used">{{.Used}}</td>
+          <td class="num" data-label="Limit">{{.Limit}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+  </div>
+  {{else}}
+  <div class="group empty-state"><p><b>No quota spent yet.</b> A counter appears once an analyst spends a counted third-party account.</p></div>
+  {{end}}
+  <p class="caption">Read-only. A per-analyst limit on calls that spend a third-party account, enforced on every call. Changing a limit is a config edit and a reload, never a form; the operator reads full usage with <code>mcp-gateway quota usage</code> and the declared limits with <code>mcp-gateway quota list</code>.</p>
+</section>
+{{end}}

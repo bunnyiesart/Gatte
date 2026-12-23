@@ -8,8 +8,9 @@ import (
 )
 
 // TestHelpPage_GlossaryDefinesRoleGrantQuota: the Words glossary renders the
-// role vocabulary (Role, Grant, Quota) and the Commands table says quota usage
-// is CLI-only, so the role page's cross-link resolves to real definitions.
+// role vocabulary (Role, Grant, Quota) and points usage at the read-only
+// Users & Access section (design/adr/0071), so the role page's cross-link
+// resolves to real definitions.
 func TestHelpPage_GlossaryDefinesRoleGrantQuota(t *testing.T) {
 	f := testFront(t)
 	w := httptest.NewRecorder()
@@ -22,12 +23,12 @@ func TestHelpPage_GlossaryDefinesRoleGrantQuota(t *testing.T) {
 		"<dt>Role</dt>",
 		"<dt>Grant</dt>",
 		"<dt>Quota</dt>",
-		"no console page by design",
+		"read-only on the Users &amp; Access page",
 		"mcp-gateway quota usage",
 		// The non_read entry now points at the role vocabulary.
 		"a grant (above) never turns it on",
 		// The Commands table keeps the quota subcommands honest.
-		"Usage is CLI-only; there is no quota page.",
+		"Usage also shows read-only on Users &amp; Access.",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("the help page is missing %q", want)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/admin/adminhttp"
 	"github.com/bunnyiesart/Gatte/internal/audit"
 	auditsqlite "github.com/bunnyiesart/Gatte/internal/audit/sqlite"
+	"github.com/bunnyiesart/Gatte/internal/catalog"
 	"github.com/bunnyiesart/Gatte/internal/config"
 	"github.com/bunnyiesart/Gatte/internal/control"
 	controlsqlite "github.com/bunnyiesart/Gatte/internal/control/sqlite"
@@ -114,6 +116,9 @@ func newBackend(t *testing.T) backend {
 		Accounts: func(c *config.Config) (idp.Directory, error) { return autheliafile.New(c.IdP.UsersFile), nil },
 		IsBusy:   store.IsBusy,
 		Holds:    holdssqlite.New(db),
+		// The interceptor channel (design/adr/0070); a stand-in here, the real
+		// loopback adapter is in the composition root.
+		Intercept: newMemIntercept(),
 		// The ports of design/adr/0050 are adapters of the composition
 		// root (cmd/mcp-gateway, tested there); here they are stand-ins,
 		// and the rules in front of them are the real service's.
@@ -290,6 +295,27 @@ func TestClient_CoversEveryOperationOfTheContractAgainstTheRealBackend(t *testin
 	}
 	_, err = op.DenyHold(ctx, "deadbeefdeadbeefdeadbeefdeadbeef")
 	do("denyHold", err)
+	// Catalog browse-and-prefill (design/adr/0067 §5): read-only, writes nothing.
+	cat, err := op.CatalogServers(ctx)
+	do("catalogServers", err)
+	if err == nil && len(cat.Servers) == 0 {
+		t.Error("catalogServers returned no entries")
+	}
+	_, err = op.ResolveCatalogEntry(ctx, "fetch")
+	do("resolveCatalogEntry", err)
+	// Interceptor inspect + modify-before-forward (design/adr/0070): list,
+	// forward one with edited arguments, drop the other.
+	its, err := op.Intercepts(ctx)
+	do("listIntercepts", err)
+	if err == nil && len(its.Intercepts) == 0 {
+		t.Error("listIntercepts returned no entries")
+	}
+	var fwdID, dropID string
+	if len(its.Intercepts) >= 2 {
+		fwdID, dropID = its.Intercepts[0].ID, its.Intercepts[1].ID
+	}
+	do("forwardIntercept", op.ForwardIntercept(ctx, fwdID, json.RawMessage(`{"host":"WIN-204"}`)))
+	do("dropIntercept", op.DropIntercept(ctx, dropID))
 	_, err = op.QuotaUsage(ctx, adminapi.QuotaQuery{})
 	do("quotaUsage", err)
 	_, err = op.People(ctx)
@@ -518,5 +544,69 @@ func manageStandIns() admin.ManageDeps {
 		Vault:         &memVault{values: map[string][]byte{}},
 		Roles:         &memRoles{text: []byte("[[role]]\nname = \"ir\"\ntools = []\n")},
 		ValidateRoles: func([]byte) error { return nil },
+		// The catalog browse-and-prefill ports (design/adr/0067 §5): a fixture
+		// catalog and a fixed-digest resolver, so no network, skopeo or podman
+		// runs. OCIRuntime nil marks podman present -- the host gate the catalog
+		// import shares with oci register.
+		OCIRuntime:      func() error { return nil },
+		CatalogSource:   fixtureCatalogSource{},
+		CatalogResolver: fixtureIndexResolver{digest: "sha256:" + strings.Repeat("1", 64)},
 	}
 }
+
+// fixtureCatalogSource returns a tiny Docker MCP catalog with one importable
+// `type: server` entry, images fully qualified as the real catalog publishes
+// them (design/adr/0067 §2).
+type fixtureCatalogSource struct{}
+
+func (fixtureCatalogSource) Fetch(context.Context) ([]byte, error) {
+	return []byte("registry:\n  fetch:\n    image: docker.io/mcp/fetch:latest\n    type: server\n    source:\n      commit: 9ac203d\n"), nil
+}
+
+// fixtureIndexResolver resolves any qualified ref to a fixed index digest, no
+// skopeo.
+type fixtureIndexResolver struct{ digest string }
+
+func (r fixtureIndexResolver) ResolveIndex(context.Context, string) (catalog.Resolved, error) {
+	return catalog.Resolved{IndexDigest: r.digest}, nil
+}
+
+// memIntercept is a stand-in for the gateway's live loopback channel
+// (design/adr/0070): a fixed set of parked calls that List serves and
+// Forward/Drop remove. Acting on an id no longer active is not_found.
+type memIntercept struct {
+	mu    sync.Mutex
+	items []adminapi.Intercept
+}
+
+func newMemIntercept() *memIntercept {
+	now := time.Now().UTC()
+	return &memIntercept{items: []adminapi.Intercept{
+		{ID: "beadfeed00112233445566778899aabb", Subject: "sub-ana", Tool: "edr.isolate_host", Upstream: "edr",
+			Args: json.RawMessage(`{"host":"WIN-204"}`), Created: now, Deadline: now.Add(5 * time.Minute)},
+		{ID: "0ff1ce00112233445566778899aabbcc", Subject: "sub-ivan", Tool: "casemgmt.close_case", Upstream: "casemgmt",
+			Args: json.RawMessage(`{"case_id":"C-7781"}`), Created: now, Deadline: now.Add(5 * time.Minute)},
+	}}
+}
+
+func (m *memIntercept) List(context.Context) ([]adminapi.Intercept, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.items), nil
+}
+
+func (m *memIntercept) decide(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.items, func(it adminapi.Intercept) bool { return it.ID == id })
+	if i < 0 {
+		return adminapi.NewError(adminapi.CodeNotFound, "no intercept with that id is still active").With("id", id)
+	}
+	m.items = slices.Delete(m.items, i, i+1)
+	return nil
+}
+
+func (m *memIntercept) Forward(_ context.Context, id, _ string, _ json.RawMessage) error {
+	return m.decide(id)
+}
+func (m *memIntercept) Drop(_ context.Context, id, _ string) error { return m.decide(id) }

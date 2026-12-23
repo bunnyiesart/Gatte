@@ -113,6 +113,24 @@ nothing is served yet.
      the host firewall's job (`design/adr/0033`): `upstream list -json`
      gives each entry's `network` for the allowlist.
 
+#### From the Docker MCP catalog (console)
+
+Instead of finding the image and digest by hand, the web console can source
+a container backend from the Docker MCP catalog (`design/adr/0067`). On a
+host where podman is present, the **Add → Container (oci)** form shows an
+*"Import from the Docker MCP catalog"* link. It lists the catalog's
+`type: server` entries; picking one resolves the image's **index digest**
+server-side and re-renders the same oci register form, **prefilled** — the
+image pinned to that digest (never a tag), the network set to `none`, and
+each declared secret shown as a vault name to fill. You review the form and
+submit it like any other register; **nothing is registered from the list
+itself**. Only the `docker.io/mcp/` namespace is importable, a short image
+name is refused rather than resolved through the host's search list, and an
+entry that cannot map faithfully (a host-path mount, a command override, a
+per-host egress rule) is shown as a refusal with no form, so you register it
+by hand instead. The console still signs the entry in a separate step
+(below), exactly as for a hand-written one.
+
 ### A local process
 
 1. Install the program where the service account can run it and cannot

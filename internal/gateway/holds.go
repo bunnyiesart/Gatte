@@ -44,8 +44,14 @@ const DefaultMaxPendingHoldsPerAnalyst = 2
 // by a SIEM rule, like the others in endpoint.go.
 const (
 	reasonHoldApproved = "hold approved"
-	reasonHoldDenied   = "hold denied"
-	reasonHoldTimedOut = "hold timed out"
+	// reasonHoldForwardedEdited is an approval that replaced the call's
+	// arguments before the forward (design/adr/0070 Decisão 3): a distinct
+	// reason so the trail shows the operator edited the act, not merely let it
+	// through. The tool, subject and upstream are unchanged -- only the
+	// argument body differs -- so the call is the same authorized call.
+	reasonHoldForwardedEdited = "hold forwarded edited"
+	reasonHoldDenied          = "hold denied"
+	reasonHoldTimedOut        = "hold timed out"
 	// reasonHoldCanceled is the caller hanging up while held, distinct from a
 	// genuine deadline expiry (reasonHoldTimedOut): both fail closed, but a
 	// client that gave up and one the operator let run out of time are
@@ -68,7 +74,20 @@ var (
 	// ErrHoldNotFound is ApproveHold/DenyHold on an id that names no
 	// pending hold -- already decided, already expired, or never created.
 	ErrHoldNotFound = errors.New("gateway: no pending hold with that id")
+	// ErrHoldBadReplacement is a forward whose edited arguments are not a
+	// well-formed JSON value (design/adr/0070 Decisão 3). The hold is left
+	// pending so the operator can correct the edit and forward again; a
+	// malformed body never reaches the backend.
+	ErrHoldBadReplacement = errors.New("gateway: the edited arguments are not valid JSON")
 )
+
+// MaxReplacementBytes caps the edited argument body a forward may carry
+// (design/adr/0070 Decisão 3). It bounds what the operator can push through a
+// held call; it is not a security boundary (the tool and subject are fixed),
+// only a guard against an accidental or hostile oversized body on the
+// loopback channel. Generous, because tool arguments can legitimately be
+// large, and the loopback channel's own body limit applies on top.
+const MaxReplacementBytes = 1 << 20
 
 // HoldDeniedError is a held call an operator refused. The call did not
 // leave this process.
@@ -122,16 +141,21 @@ func (e *HoldBudgetError) Unwrap() error { return ErrHoldBudget }
 // release is the step-4 slot's release. hold calls it on entering the wait
 // so a parked call stops counting against the ADR-0035 cap (Decisão 6); it
 // is idempotent, so Dispatch's own deferred release becomes a no-op.
-func (g *Gateway) hold(ctx context.Context, c Caller, tool, upstream string, args json.RawMessage, release func()) (reacquire func(), err error) {
+//
+// forward is the argument body the caller must forward on approval: the
+// original args, or the operator's edited body when the call was forwarded
+// edited (design/adr/0070 Decisão 3). It is meaningful only when err is nil;
+// every refusal path returns nil args.
+func (g *Gateway) hold(ctx context.Context, c Caller, tool, upstream string, args json.RawMessage, release func()) (forward json.RawMessage, reacquire func(), err error) {
 	noop := func() {}
 	sub := c.Identity.Subject
 	now := g.now()
-	h, err := g.holds.Create(sub, tool, upstream, hashArgs(args), now, now.Add(g.holdTimeout))
+	h, err := g.holds.Create(sub, tool, upstream, hashArgs(args), args, now, now.Add(g.holdTimeout))
 	if err != nil {
 		// Budget exhausted (Decisão 6): refuse and annotate the allowed
 		// row, the two-rows idiom of ADR-0012.
 		g.auditRefusal(ctx, c, tool, upstream, reasonHoldBudget)
-		return noop, &HoldBudgetError{Limit: g.holds.Max()}
+		return nil, noop, &HoldBudgetError{Limit: g.holds.Max()}
 	}
 	// This goroutine owns the hold: free its budget on every exit below.
 	defer g.holds.Remove(h.ID)
@@ -148,31 +172,38 @@ func (g *Gateway) hold(ctx context.Context, c Caller, tool, upstream string, arg
 			// act" (Decisão 5) -- and it annotates the allowed row.
 			g.auditHoldDecision(ctx, res.Operator, tool, upstream, audit.OutcomeDenied, reasonHoldDenied)
 			g.mirrorHoldState(ctx, h.ID, holds.StateDenied)
-			return noop, &HoldDeniedError{Tool: tool}
+			return nil, noop, &HoldDeniedError{Tool: tool}
 		}
 		// Approved: the operator's decision is a row carrying their
-		// identity, and then the call is cleared to forward.
-		g.auditHoldDecision(ctx, res.Operator, tool, upstream, audit.OutcomeAllowed, reasonHoldApproved)
+		// identity, and then the call is cleared to forward. An edit
+		// replaces only the argument body; the tool, subject and upstream
+		// are the same authorized call, so what was authorized still is
+		// (design/adr/0070 Decisão 3).
+		forward, reason := args, reasonHoldApproved
+		if res.Replace {
+			forward, reason = res.Args, reasonHoldForwardedEdited
+		}
+		g.auditHoldDecision(ctx, res.Operator, tool, upstream, audit.OutcomeAllowed, reason)
 		g.mirrorHoldDelete(ctx, h.ID)
 		release2, ok := g.slots.acquire(sub)
 		if !ok {
 			g.auditRefusal(ctx, c, tool, upstream, reasonConcurrencyLimited)
-			return noop, &ConcurrencyLimitedError{Limit: g.slots.max}
+			return nil, noop, &ConcurrencyLimitedError{Limit: g.slots.max}
 		}
-		return release2, nil
+		return forward, release2, nil
 	case <-g.after(g.holdTimeout):
 		// No operator decided in time. Fail closed (Decisão 3), attributed
 		// to the analyst whose allowed row this annotates.
 		g.auditRefusal(ctx, c, tool, upstream, reasonHoldTimedOut)
 		g.mirrorHoldState(ctx, h.ID, holds.StateExpired)
-		return noop, &HoldTimedOutError{Tool: tool, Limit: g.holdTimeout}
+		return nil, noop, &HoldTimedOutError{Tool: tool, Limit: g.holdTimeout}
 	case <-ctx.Done():
 		// The caller hung up while held: no one is left to forward to, so
 		// this is a refusal, not a forward. The hold is gone (defer
 		// Remove); drop its mirror row too.
 		g.auditRefusal(ctx, c, tool, upstream, reasonHoldCanceled)
 		g.mirrorHoldDelete(ctx, h.ID)
-		return noop, ctx.Err()
+		return nil, noop, ctx.Err()
 	}
 }
 
@@ -181,13 +212,45 @@ func (g *Gateway) hold(ctx context.Context, c Caller, tool, upstream string, arg
 // authoritative for it, not the mirror table.
 func (g *Gateway) PendingHolds() []holds.View { return g.holds.List() }
 
-// ApproveHold clears the held call named by id to forward, attributing the
-// decision to operator. It returns ErrHoldNotFound when id names no pending
-// hold. The audit row is written by the blocked Dispatch goroutine, so
-// there is one writer of the trail.
+// ActiveIntercepts is the live set of parked calls WITH their plaintext
+// argument bodies, for the loopback intercept channel an operator inspects
+// and modifies a held call over (design/adr/0070 Decisão 2). The bodies are
+// read from the in-memory registry and never from a store; a caller forwards
+// them over the loopback channel and never persists them.
+func (g *Gateway) ActiveIntercepts() []holds.Active { return g.holds.Active() }
+
+// ApproveHold clears the held call named by id to forward unchanged,
+// attributing the decision to operator. It returns ErrHoldNotFound when id
+// names no pending hold. The audit row is written by the blocked Dispatch
+// goroutine, so there is one writer of the trail.
 func (g *Gateway) ApproveHold(id, operator string) error {
-	return g.resolveHold(id, holds.Resolution{Approved: true, Operator: operator})
+	return g.ForwardHold(id, operator, nil)
 }
+
+// ForwardHold clears the held call named by id to forward, attributing the
+// decision to operator. A non-empty replacement forwards the call with those
+// edited arguments in place of the original (design/adr/0070 Decisão 3); nil
+// or empty forwards it unchanged. Only the argument body changes -- the tool,
+// subject and upstream are fixed by the original call, so the forward is the
+// same authorized call, never a wider one. A replacement that is not
+// well-formed JSON, or is larger than MaxReplacementBytes, is refused and the
+// hold is left pending.
+func (g *Gateway) ForwardHold(id, operator string, replacement json.RawMessage) error {
+	res := holds.Resolution{Approved: true, Operator: operator}
+	if len(replacement) > 0 {
+		if len(replacement) > MaxReplacementBytes || !json.Valid(replacement) {
+			return ErrHoldBadReplacement
+		}
+		res.Replace, res.Args = true, replacement
+	}
+	return g.resolveHold(id, res)
+}
+
+// DropHold refuses the held call named by id, attributing the decision to
+// operator: the fail-closed drop of the interceptor, the same refusal as a
+// denial (design/adr/0070 Decisão 3). It returns ErrHoldNotFound when id
+// names no pending hold.
+func (g *Gateway) DropHold(id, operator string) error { return g.DenyHold(id, operator) }
 
 // DenyHold refuses the held call named by id, attributing the decision to
 // operator. It returns ErrHoldNotFound when id names no pending hold.

@@ -12,7 +12,7 @@ removed by this path.
 | File | Goes to | What it is |
 |---|---|---|
 | `gatte-audit-wazuh-localfile.xml` | the agent on the VM host, inside `<ossec_config>` in `/var/ossec/etc/ossec.conf` | the input: tail `audit.jsonl`, `log_format json` |
-| `gatte-audit-wazuh-rules.xml` | the manager, `/var/ossec/etc/rules/gatte_audit_rules.xml` | the rules, IDs 110700-110742 |
+| `gatte-audit-wazuh-rules.xml` | the manager, `/var/ossec/etc/rules/gatte_audit_rules.xml` | the rules, IDs 110700-110747 |
 | `gatte-audit-wazuh-monitor.json` | the Wazuh indexer, Alerting plugin | the heartbeat-absence alert |
 | `gatte-audit-wazuh-samples.jsonl` | nowhere; input for `wazuh-logtest` | one v5 line of each kind the rules handle, and one v6 line |
 
@@ -82,9 +82,15 @@ On the manager:
 | 13, a heartbeat with `suspended:true` | 110741 | 12 |
 | 14, a heartbeat with `changed` above 0 | 110742 | 10 |
 | 15, a v6 line | 110701 | 10 |
+| 16, a heartbeat with `backends_down` above 0 | 110743 | 5 |
+| 17, a heartbeat with `gateway_maintenance:"unknown"` | 110745 | 10 |
+| 18, a heartbeat with `gateway_maintenance:"on"` | 110746 | 5 |
+| 19, a heartbeat with a `-1` state | 110747 | 10 |
 
 110722 fires on top of 110720 when one caller has 10 denied calls in 5
-minutes; a single paste does not show it.
+minutes; a single paste does not show it. 110744 is the same shape over
+110743: it needs three `backends_down` heartbeats of one chain within its
+timeframe, so a single pasted line lands on 110743, not 110744.
 
 ## FreeBSD
 
@@ -128,9 +134,22 @@ written for Wazuh:
   registry entry refused for its signature.
 - **110741, 110742**: a heartbeat that says the fleet is suspended, or that
   approved tools changed and nobody reviewed them.
+- **110743, 110744, 110745, 110746, 110747**: the rest of what a heartbeat
+  says (see [Alert from the SIEM](../docs/how-to/alert-from-the-siem.md),
+  "What the heartbeat says"). 110743 is one or more backends down this beat;
+  110744 is the same still true across three heartbeats (more than the
+  one-beat blip a restart or redial makes). 110745 is the gateway unable to
+  read its own maintenance state (`unknown`), a read failure, not an
+  all-clear; 110746 is a planned-looking `on`, a low-level flag to confirm.
+  110747 is a `-1` in `pending`, `changed` or `backends_maintenance`: the
+  gateway could not read that counter this beat, which is never "all clear".
 
-Wazuh fires one rule per line, so the sibling rules are written to never
-match the same line. A line that matches no child stays on its parent rule
+Wazuh fires one rule per line, so the record and the suspended/changed
+heartbeat rules are written to never match the same line. The remaining
+heartbeat rules (110743-110747) are independent conditions of one beat and
+can co-occur; Wazuh then indexes the beat on whichever has the highest level,
+and the whole line is on 110740 regardless, so a masked condition is still
+queryable by its field. A line that matches no child stays on its parent rule
 (110710 or 110740) and is still indexed.
 
 ## The absence alert

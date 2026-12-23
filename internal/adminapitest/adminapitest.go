@@ -78,9 +78,16 @@ type Server struct {
 	peopleReads int // GET /v1/people answered: the read that touches the trail
 	quota       []adminapi.QuotaUsage
 
-	serveReqs map[int64]adminapi.ServeRequest
-	nextServe int64
-	holds     []adminapi.PendingHold
+	serveReqs  map[int64]adminapi.ServeRequest
+	nextServe  int64
+	holds      []adminapi.PendingHold
+	intercepts []adminapi.Intercept
+
+	lastForwardReplacement []byte
+	lastForwardEdited      bool
+
+	catalogServers []adminapi.CatalogServer
+	catalogPrefill map[string]adminapi.CatalogPrefill
 
 	mux *http.ServeMux
 }

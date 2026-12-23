@@ -31,6 +31,17 @@ func (s *Server) DropFeature(name string) {
 	s.features = slices.DeleteFunc(s.features, func(f string) bool { return f == name })
 }
 
+// AddFeature adds a feature to the fake's whoami (idempotent), so a test can
+// render a console against a backend that offers one the default seed leaves
+// off -- e.g. FeatureIntercept, which turns the Holds tab into the interceptor.
+func (s *Server) AddFeature(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !slices.Contains(s.features, name) {
+		s.features = append(s.features, name)
+	}
+}
+
 func (s *Server) pendingHolds(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -6,13 +6,14 @@ package holds
 // package's ports/adapters claim.
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
 
 func mk(r *Registry, subject string) (*Hold, error) {
 	now := time.Unix(0, 0).UTC()
-	return r.Create(subject, "edr.isolate_host", "edr", "argshash", now, now.Add(time.Minute))
+	return r.Create(subject, "edr.isolate_host", "edr", "argshash", json.RawMessage(`{"host":"h1"}`), now, now.Add(time.Minute))
 }
 
 // Create honours the per-subject budget and refuses the one past it with
@@ -98,7 +99,7 @@ func TestRegistry_ListProjectsEveryField(t *testing.T) {
 	r := NewRegistry(2)
 	now := time.Unix(100, 0).UTC()
 	deadline := now.Add(5 * time.Minute)
-	h, err := r.Create("sub", "edr.isolate_host", "edr", "abc123", now, deadline)
+	h, err := r.Create("sub", "edr.isolate_host", "edr", "abc123", json.RawMessage(`{"host":"h1"}`), now, deadline)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,6 +110,29 @@ func TestRegistry_ListProjectsEveryField(t *testing.T) {
 	want := View{ID: h.ID, Subject: "sub", Tool: "edr.isolate_host", Upstream: "edr", ArgsHash: "abc123", Created: now, Deadline: deadline}
 	if views[0] != want {
 		t.Fatalf("View = %+v, want %+v", views[0], want)
+	}
+}
+
+// Active carries the plaintext argument body that View withholds (ADR-0070
+// Decisão 2): the live channel reads the body, the mirror never does.
+func TestRegistry_ActiveCarriesPlaintextArgs(t *testing.T) {
+	r := NewRegistry(2)
+	now := time.Unix(100, 0).UTC()
+	body := json.RawMessage(`{"host":"h-7"}`)
+	h, err := r.Create("sub", "edr.isolate_host", "edr", "abc123", body, now, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	active := r.Active()
+	if len(active) != 1 {
+		t.Fatalf("Active len = %d, want 1", len(active))
+	}
+	if active[0].ID != h.ID || string(active[0].Args) != string(body) {
+		t.Fatalf("Active = %+v, want the id and the plaintext body %s", active[0], body)
+	}
+	// The mirror projection carries only the hash, never the body.
+	if v := r.List(); len(v) != 1 || v[0].ArgsHash != "abc123" {
+		t.Fatalf("List = %+v, want the hash projection", v)
 	}
 }
 

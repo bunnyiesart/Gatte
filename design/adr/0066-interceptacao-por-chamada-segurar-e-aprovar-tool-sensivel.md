@@ -1,9 +1,11 @@
 # 0066. Interceptação por chamada: segurar e aprovar a chamada sensível antes do egresso
 
-**Status:** Proposed — 14 dez 2026. BLU-264 Fase 3a. Este ADR é só desenho:
-decide **onde** o retém-e-aprova vive, **o que** ele segura e **como** ele
-falha. A implementação (o esquema real, o laço de espera, as páginas e os
-testes) é outra issue — ver §Fora de escopo.
+**Status:** Accepted — desenho de 14 dez 2026, núcleo entregue na v0.5.0
+(BLU-264 Fase 3a). Decide **onde** o retém-e-aprova vive, **o que** ele segura
+e **como** ele falha. A implementação (o esquema real, o laço de espera, as
+páginas e os testes) foi outra issue — ver §Fora de escopo. Estendido pelo
+`0070` (interceptador: inspecionar, modificar, histórico e reenvio), que
+**substitui a Decisão 4** no ponto do corpo em claro retido opt-in.
 
 ## Contexto
 

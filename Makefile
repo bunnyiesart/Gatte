@@ -68,6 +68,14 @@ preview-console:
 preview-tui:
 	go run -tags preview ./cmd/gatte-preview-tui $(ARGS)
 
+# End-to-end console tests in a real headless Chrome (e2e/, a SEPARATE Go
+# module so chromedp never touches the production go.mod or CI). Mac/dev-only:
+# it drives a mock-only gatte-preview subprocess and SKIPS where no Chrome is
+# found. Not part of `make check`/CI. See e2e/README.md.
+.PHONY: e2e
+e2e:
+	cd e2e && go test ./... $(ARGS)
+
 # -count=1 disables go test's result cache for the whole run. Required for
 # internal/fitness to be trustworthy -- see the comment in
 # internal/fitness/fitness_test.go for the confirmed caching gap that

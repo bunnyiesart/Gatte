@@ -22,6 +22,7 @@ import (
 
 	"github.com/bunnyiesart/Gatte/internal/access"
 	"github.com/bunnyiesart/Gatte/internal/access/oidc"
+	"github.com/bunnyiesart/Gatte/internal/admin/adminhttp"
 	"github.com/bunnyiesart/Gatte/internal/audit"
 	auditjsonl "github.com/bunnyiesart/Gatte/internal/audit/jsonl"
 	auditsqlite "github.com/bunnyiesart/Gatte/internal/audit/sqlite"
@@ -32,6 +33,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/gateway/httpapi"
 	healthsqlite "github.com/bunnyiesart/Gatte/internal/health/sqlite"
 	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
+	"github.com/bunnyiesart/Gatte/internal/intercept"
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
 	quarantinesqlite "github.com/bunnyiesart/Gatte/internal/quarantine/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/quota"
@@ -199,6 +201,12 @@ type serveStack struct {
 	listener net.Listener
 	gateway  *gateway.Gateway
 	summary  startupSummary
+
+	// The interceptor's loopback channel (design/adr/0070), both nil when no
+	// [hold] intercept_socket is configured: interceptSrv answers inspect and
+	// forward/drop from the live hold registry, over interceptListener.
+	interceptSrv      *intercept.Server
+	interceptListener net.Listener
 
 	// refreshEvery is how often the connected upstreams are re-observed.
 	// Always positive -- config.Validate refuses anything else, because
@@ -531,6 +539,32 @@ func buildServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (
 	stack.gateway = gw
 	stack.closers = append(stack.closers, func() { _ = gw.Close() })
 
+	// The interceptor's loopback channel (design/adr/0070): opened only when
+	// the operator configured a socket path, and bound here so a bad path is
+	// a startup failure rather than a surprise later. Gated to the operator
+	// group, exactly like the operator socket, and its directory chain is
+	// checked the same way. When off, holds are still approved/denied over
+	// the SIGHUP control path; only inspect-and-edit is unavailable.
+	if path := cfg.Hold.InterceptSocket; path != "" {
+		opGID, err := groupID(cfg.Admin.OperatorGroup)
+		if err != nil {
+			return fail(fmt.Errorf("[admin] operator_group %q: %w", cfg.Admin.OperatorGroup, err))
+		}
+		p := adminhttp.SocketPolicy{Group: -1, Mode: 0o600, SelfUID: uint32(adminGeteuid()), OwnDirOK: true, Trusted: adminhttp.RootOnly}
+		if opGID != nil {
+			p.Group, p.Mode = int(*opGID), 0o660
+		}
+		ln, err := adminhttp.Listen(path, p)
+		if err != nil {
+			return fail(fmt.Errorf("interceptor socket: %w", err))
+		}
+		stack.interceptListener = ln
+		stack.closers = append(stack.closers, func() { _ = ln.Close() })
+		stack.interceptSrv = intercept.NewServer(intercept.Options{
+			Holds: gw, ServiceUID: uint32(adminGeteuid()), OperatorGID: opGID, Log: logger,
+		})
+	}
+
 	connectCtx, cancelConnect := context.WithTimeout(ctx, config.DefaultConnectTimeout)
 	defer cancelConnect()
 
@@ -724,6 +758,26 @@ func (s *serveStack) run(ctx context.Context, logger *slog.Logger) int {
 		stopRefresh()
 		<-refreshDone
 	}()
+
+	// The interceptor's loopback channel (design/adr/0070), when configured.
+	// Its own cancel derived from ctx so a shutdown stops it, and run waits
+	// for it to exit before returning, like the refresh loop: its listener is
+	// closed on the way out, and a handler still touching the gateway after
+	// gateway.Close would be a confusing error at the worst moment.
+	if s.interceptSrv != nil {
+		interceptCtx, stopIntercept := context.WithCancel(ctx)
+		interceptDone := make(chan struct{})
+		go func() {
+			defer close(interceptDone)
+			if err := s.interceptSrv.Serve(interceptCtx, s.interceptListener); err != nil {
+				logger.Error("mcp-gateway: the interceptor channel stopped", slog.String("detail", err.Error()))
+			}
+		}()
+		defer func() {
+			stopIntercept()
+			<-interceptDone
+		}()
+	}
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- s.server.Serve(s.listener) }()

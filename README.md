@@ -547,7 +547,11 @@ The image must be pinned by digest, because the signature covers it and a
 tag can be repointed. It must already be in the service account's own
 (rootless) podman store: the gateway runs `podman run --pull=never`, so an
 image pulled by root or by you is not found, and the backend does not
-start (`internal/gateway/oci/invocation.go`). Every container gets `--rm -i`, a read-only root,
+start (`internal/gateway/oci/invocation.go`). On a podman host the web
+console can also source a container backend from the **Docker MCP catalog**:
+it resolves the chosen entry's index digest and prefills this same register
+form, which you review and submit — it registers nothing on its own
+(`design/adr/0067`; [add a backend](docs/how-to/add-a-backend.md)). Every container gets `--rm -i`, a read-only root,
 `--cap-drop=all`, `--security-opt=no-new-privileges`, a numeric non-root
 `--user` (default `65534:65534`; set `[oci] user` to the image's own uid if
 its files need it) and `--pids-limit`, `--memory`, `--cpus` from `[oci]`
@@ -848,6 +852,7 @@ link locally.
 | Overview | See what needs attention: `serve` not reporting, changed and pending tools, unsigned backends, backends down, reconnecting or in maintenance, the gateway's maintenance, blocked analysts, the latest refusals. |
 | People | Each role, the groups that map to it and its tools, and everyone the gateway has seen, with a Block button. With `-manage-users`: add a person (a four-step assistant, Person, Access, Review, Connect, ending with the one-time password and the connect script), change groups, disable, give a new one-time password, **Offboard** or **Delete** (`design/adr/0038`, `0039`, `0046`). |
 | Tools | Review a definition with hidden characters escaped and the diff coloured, then approve that exact fingerprint (the next waiting tool opens), or revoke. Filter by backend, and review all of one backend's waiting tools on one page, approved together by one "Approve these N" button that carries the set's manifest (`design/adr/0043`). |
+| Holds | The queue of sensitive calls parked for a human decision (`design/adr/0066`): approve or deny each. Where the interceptor channel is on (`design/adr/0070`), the parked call's plaintext arguments open in an editable box, to **forward** as is or edited, or **drop** — the forwarded call is re-authorized as the subject, never widened. |
 | Access | Block, with an optional end, or unblock an analyst, with a reason that goes in the trail. |
 | Audit | Filter the trail by analyst, outcome, tool, backend, source and time range, page through it, export the filtered rows as CSV or JSON Lines, and verify the hash chain against your SIEM's head. |
 | Backends | What is registered and signed, each backend's state (up, reconnecting, down, in maintenance), since when and why, and a form to start, update or end the maintenance of one backend or of the whole gateway. |

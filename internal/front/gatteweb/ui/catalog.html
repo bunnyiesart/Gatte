@@ -1,0 +1,35 @@
+{{template "top" .}}
+{{$base := .Base}}
+<a class="back" href="{{$base}}/servers/new?kind=oci"><svg viewBox="0 0 8 14" width="8" height="14" aria-hidden="true"><path d="M7 1L1 7l6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>Add a container (oci)</a>
+<div class="head">
+  <h1>Import from the Docker MCP catalog</h1>
+</div>
+<p class="sub">The catalog's container (<code>type: server</code>) entries. Pick one to review the exact oci backend it maps to &mdash; the image pinned to its resolved index digest, the network policy and the variable names &mdash; then confirm and sign it. Picking only prefills the form; nothing is registered until you submit it (design/adr/0067).</p>
+
+{{with .Data}}
+{{if .Refusal}}
+<section>
+  <div class="notice error" role="alert">{{template "warn"}}<p><b>{{vis .RefusedName}}</b> cannot be imported as a container. The catalog field <code>{{vis .Refusal.Field}}</code> does not map: {{vis .Refusal.Reason}}</p></div>
+  <p class="caption"><a href="{{$base}}/servers/new/catalog">&larr; Back to the catalog</a></p>
+</section>
+{{else}}
+<section>
+  {{if .Servers}}
+  <div class="group">
+    {{range .Servers}}
+    <details class="hold">
+      <summary>
+        <span class="t-title"><b>{{vis .Name}}</b> · <span class="mono">{{vis .Image}}</span></span>
+      </summary>
+      <p class="caption">The image shown is a TAG; reviewing it resolves and pins its index digest.</p>
+      <div class="form-end"><a class="btn primary" href="{{$base}}/servers/new/catalog/{{.Name}}">Review and import</a></div>
+    </details>
+    {{end}}
+  </div>
+  {{else if not $.Error}}
+  <div class="group empty-state"><p>The catalog has no importable (<code>type: server</code>) entries.</p></div>
+  {{end}}
+</section>
+{{end}}
+{{end}}
+{{template "bottom" .}}

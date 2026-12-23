@@ -168,3 +168,23 @@ func TestEnvVarNames_NamesOnlyDeduped(t *testing.T) {
 		t.Errorf("envVarNames = %q, want [A B C]", got)
 	}
 }
+
+// TestLiteralEnvNames_SkipsBlankAndDedups: the literal-value env list drops a
+// blank name and de-duplicates, matching envVarNames, so a malformed catalog
+// entry never yields a blank or repeated "place this in the vault" name.
+func TestLiteralEnvNames_SkipsBlankAndDedups(t *testing.T) {
+	e := &Entry{
+		Config: ConfigSpec{
+			Env: []EnvSpec{
+				{Name: "REGION", Value: "us-en"},
+				{Name: "", Value: "x"},       // value but no name -> skipped
+				{Name: "REGION", Value: "y"}, // duplicate -> kept once
+				{Name: "DEBUG"},              // no value -> not a literal
+			},
+		},
+	}
+	got := literalEnvNames(e)
+	if !slices.Equal(got, []string{"REGION"}) {
+		t.Errorf("literalEnvNames = %q, want [REGION]", got)
+	}
+}

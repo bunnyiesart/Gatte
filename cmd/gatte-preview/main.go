@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -58,7 +59,17 @@ func run(listen string) error {
 	if err != nil {
 		return fmt.Errorf("fake socket: %w", err)
 	}
-	fake := &http.Server{Handler: adminapitest.New().Handler()}
+	// The fake offers the default feature set. A dev/E2E run can turn on extra
+	// features the default seed leaves off -- e.g. GATTE_PREVIEW_FEATURES=intercept
+	// to preview the Holds tab's interceptor mode -- without touching any real
+	// state. Unknown names are harmless (whoami just lists them).
+	srv := adminapitest.New()
+	for _, f := range strings.Split(os.Getenv("GATTE_PREVIEW_FEATURES"), ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			srv.AddFeature(f)
+		}
+	}
+	fake := &http.Server{Handler: srv.Handler()}
 	go func() { _ = fake.Serve(ln) }()
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

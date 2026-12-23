@@ -198,14 +198,19 @@ before any page exists. The person-level steps are in
 
 ## What the console does and does not do
 
-The console has two tabs (`design/adr/0051`). **MCP Servers / APIs** lists
+The console has three tabs (`design/adr/0051`). **MCP Servers / APIs** lists
 the backends with their state, whether their configuration is approved,
 and a red **Tool changed** flag when a tool's definition changed after it
 was approved; each backend's page holds its tools (each tool's actions are in
-its **Actions** menu), its secrets and its planned maintenance. **Users**
-holds People and Roles. The header names the operator the management API
-sees, and links a **Help** page: the terminal commands, what the console's
-words mean, and the docs to read.
+its **Actions** menu), its secrets and its planned maintenance. **Holds** is
+the queue of sensitive calls parked for a human decision (`design/adr/0066`,
+`0070`): each shows its caller and tool, and the operator **approves or
+denies** it; where the gateway's interceptor channel is on (`[hold]
+intercept_socket`), the tab becomes the interceptor — the parked call's
+plaintext arguments in an editable box, with **Forward** (as is, or with
+your edits) and **Drop**. **Users** holds People and Roles. The header names
+the operator the management API sees, and links a **Help** page: the terminal
+commands, what the console's words mean, and the docs to read.
 
 With `[admin] console_manages = false`, the default, the console approves,
 revokes and reviews tools, puts one backend in planned maintenance and ends

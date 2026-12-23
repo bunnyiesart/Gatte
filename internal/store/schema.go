@@ -54,7 +54,13 @@ import (
 // per-call hold-and-approve registry. A new CREATE TABLE IF NOT EXISTS, so a
 // version-5 file gains an empty table at the next start; it carries only a
 // hash of a held call's arguments, never the plaintext body.
-const SchemaVersion = 6
+//
+// 7 (ADR-0070, BLU-267): the call_history table, the opt-in interceptor
+// history. A new CREATE TABLE IF NOT EXISTS plus an index, so a version-6 file
+// gains an empty table at the next start. Unlike pending_holds it RETAINS the
+// call bodies, sealed at rest; it is written only when an operator turns
+// history on, and nothing writes to it until then.
+const SchemaVersion = 7
 
 // ErrSchemaTooNew means the file was written by a binary that knows a
 // newer schema than this one.

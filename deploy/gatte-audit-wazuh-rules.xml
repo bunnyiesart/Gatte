@@ -150,4 +150,70 @@
     <group>gatte_heartbeat,gatte_quarantine,</group>
   </rule>
 
+  <!--
+    The rest of "what the heartbeat says" (docs/how-to/alert-from-the-siem.md,
+    the "What the heartbeat says" table). Each is an independent condition of
+    the same beat, so they can co-occur; Wazuh fires one rule per line, by
+    level then order, and the whole beat is indexed on 110740 regardless, so a
+    masked condition is still queryable by its field. Levels order them by
+    how much they demand a look.
+  -->
+
+  <!-- A backend is not served (ADR-0041). One beat; the sustained form is 110744. -->
+  <rule id="110743" level="5">
+    <if_sid>110740</if_sid>
+    <field name="backends_down" type="pcre2">^[1-9]</field>
+    <description>Gatte audit: $(backends_down) backend(s) down on chain $(chain)</description>
+    <group>gatte_heartbeat,gatte_backend_health,</group>
+  </rule>
+
+  <!--
+    Still down across three heartbeats, i.e. more than the one-beat blip a
+    restart or a redial produces. timeframe spans three default rounds
+    (quarantine.refresh_interval 5m) with slack; widen it if the chain's
+    refresh interval is longer. Per chain, so two chains do not add up.
+  -->
+  <rule id="110744" level="10" frequency="3" timeframe="1800">
+    <if_matched_sid>110743</if_matched_sid>
+    <same_field>chain</same_field>
+    <description>Gatte audit: backend(s) down on chain $(chain) across 3+ heartbeats</description>
+    <group>gatte_heartbeat,gatte_backend_health,</group>
+  </rule>
+
+  <!--
+    The gateway could not read its own maintenance state this beat: "unknown"
+    is a read failure, never an all-clear. Distinct from a planned "on".
+  -->
+  <rule id="110745" level="10">
+    <if_sid>110740</if_sid>
+    <field name="gateway_maintenance" type="pcre2">^unknown$</field>
+    <description>Gatte audit: chain $(chain) could not read its maintenance state (unknown)</description>
+    <group>gatte_heartbeat,</group>
+  </rule>
+
+  <!--
+    In maintenance: up and serving nothing. Expected inside a planned window;
+    the SIEM cannot know the window, so this is a low-level flag to confirm,
+    not an incident. It repeats every beat while maintenance is on.
+  -->
+  <rule id="110746" level="5">
+    <if_sid>110740</if_sid>
+    <field name="gateway_maintenance" type="pcre2">^on$</field>
+    <description>Gatte audit: chain $(chain) is in maintenance and serves nothing; confirm it is planned</description>
+    <group>gatte_heartbeat,</group>
+  </rule>
+
+  <!--
+    An unreadable state this beat: pending, changed or backends_maintenance is
+    -1, meaning the gateway could not read that counter. The doc is explicit:
+    never read a -1 as "all clear". Matched on the raw line because any one of
+    the three triggers it, and one rule says so once per beat.
+  -->
+  <rule id="110747" level="10">
+    <if_sid>110740</if_sid>
+    <match type="pcre2">"(?:pending|changed|backends_maintenance)":-1(?:,|\})</match>
+    <description>Gatte audit: chain $(chain) could not read a state this beat (-1); do not read it as all clear</description>
+    <group>gatte_heartbeat,</group>
+  </rule>
+
 </group>

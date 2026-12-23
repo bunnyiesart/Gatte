@@ -20,8 +20,12 @@ func (s *Server) seed() {
 		adminapi.FeatureToolClear, adminapi.FeatureServeControl, adminapi.FeatureAuditFilters,
 		adminapi.FeatureBlockUntil, adminapi.FeatureAccountDelete, adminapi.FeatureOffboard,
 		adminapi.FeatureConsoleManages, adminapi.FeatureOCIRegister,
-		adminapi.FeatureHolds,
+		adminapi.FeatureHolds, adminapi.FeatureCatalogImport,
 	}
+	// FeatureIntercept is deliberately NOT in the default seed: the Holds page
+	// is the hash-only queue (channel off) by default, the state the committed
+	// holds tests render. A test that wants the interceptor turns it on with
+	// AddFeature(adminapi.FeatureIntercept); seedIntercepts has the data ready.
 
 	s.definitions = map[string]definition{}
 	s.seedToolsAndUpstreams()
@@ -32,6 +36,8 @@ func (s *Server) seed() {
 	s.seedAccounts()
 	s.seedQuota()
 	s.seedHolds()
+	s.seedIntercepts()
+	s.seedCatalog()
 }
 
 func (s *Server) seedToolsAndUpstreams() {

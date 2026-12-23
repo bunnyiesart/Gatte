@@ -177,10 +177,21 @@ func envVarNames(e *Entry) []string {
 // log or the operator's scrollback through this path.
 func literalEnvNames(e *Entry) []string {
 	var out []string
+	seen := map[string]bool{}
 	for _, v := range e.Config.Env {
-		if strings.TrimSpace(v.Value) != "" {
-			out = append(out, strings.TrimSpace(v.Name))
+		if strings.TrimSpace(v.Value) == "" {
+			continue
 		}
+		// Skip a blank name and de-duplicate, exactly as envVarNames does, so
+		// the two lists agree on the same (untrusted, possibly malformed)
+		// catalog input and the operator is never shown a blank or repeated
+		// "place this in the vault" instruction.
+		name := strings.TrimSpace(v.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, name)
 	}
 	return out
 }

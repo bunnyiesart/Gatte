@@ -410,6 +410,120 @@ func TestHold_ApprovedButSlotReacquireFails(t *testing.T) {
 	<-readDone
 }
 
+// (h) forward with edited arguments (design/adr/0070 Decisão 3): the operator
+// replaces the body, the backend receives the edit (not the original), and the
+// trail carries the distinct 'hold forwarded edited' reason. ActiveIntercepts
+// exposes the original plaintext while the call is parked.
+func TestHold_ForwardEditedReplacesArgs(t *testing.T) {
+	h := newHoldHarness(t, holdOpts{})
+	want := Result{Content: json.RawMessage(`{"isolated":true}`)}
+	h.setResult("edr", want)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := h.dispatchAsync(ctx, "edr.isolate_host")
+	h.waitPending(1)
+
+	// The live channel sees the original plaintext body while parked.
+	active := h.gw.ActiveIntercepts()
+	if len(active) != 1 || string(active[0].Args) != `{}` {
+		t.Fatalf("ActiveIntercepts = %+v, want the original plaintext args", active)
+	}
+
+	id := active[0].ID
+	edited := json.RawMessage(`{"host":"h-9"}`)
+	if err := h.gw.ForwardHold(id, "operator-x", edited); err != nil {
+		t.Fatalf("ForwardHold(edited): %v", err)
+	}
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("Dispatch after an edited forward = %v, want the result", got.err)
+	}
+	calls := h.dialer.upstream("edr").callLog()
+	if len(calls) != 1 {
+		t.Fatalf("upstream CallTool count = %d, want exactly 1", len(calls))
+	}
+	if calls[0].args != `{"host":"h-9"}` {
+		t.Fatalf("forwarded args = %s, want the operator's edit", calls[0].args)
+	}
+	rows := h.auditRows()
+	if !hasRow(rows, audit.OutcomeAllowed, reasonHoldForwardedEdited, "operator-x") {
+		t.Fatalf("no 'hold forwarded edited' row carrying the operator: %+v", rows)
+	}
+	if hasRow(rows, audit.OutcomeAllowed, reasonHoldApproved, "operator-x") {
+		t.Fatalf("an edited forward was recorded as a plain approval: %+v", rows)
+	}
+}
+
+// (i) a forward whose edit is not valid JSON is refused with
+// ErrHoldBadReplacement; the hold stays parked and nothing reaches the
+// backend, so the operator can correct the edit and forward again.
+func TestHold_ForwardBadReplacementIsRefused(t *testing.T) {
+	h := newHoldHarness(t, holdOpts{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := h.dispatchAsync(ctx, "edr.isolate_host")
+	h.waitPending(1)
+	id := h.gw.PendingHolds()[0].ID
+
+	if err := h.gw.ForwardHold(id, "operator-x", json.RawMessage(`{not json`)); !errors.Is(err, ErrHoldBadReplacement) {
+		t.Fatalf("ForwardHold(bad json) = %v, want ErrHoldBadReplacement", err)
+	}
+	if n := len(h.gw.PendingHolds()); n != 1 {
+		t.Fatalf("pending holds = %d after a refused edit, want the call still parked", n)
+	}
+	if calls := h.dialer.upstream("edr").callLog(); len(calls) != 0 {
+		t.Fatalf("a refused edit reached the upstream: %+v", calls)
+	}
+
+	// The oversized edit is refused the same way, without parking a change.
+	big := make([]byte, MaxReplacementBytes+1)
+	for i := range big {
+		big[i] = 'a'
+	}
+	if err := h.gw.ForwardHold(id, "operator-x", append(append([]byte(`"`), big...), '"')); !errors.Is(err, ErrHoldBadReplacement) {
+		t.Fatalf("ForwardHold(oversized) = %v, want ErrHoldBadReplacement", err)
+	}
+
+	// Correcting the edit and forwarding succeeds.
+	if err := h.gw.ForwardHold(id, "operator-x", json.RawMessage(`{"host":"ok"}`)); err != nil {
+		t.Fatalf("ForwardHold(corrected): %v", err)
+	}
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("Dispatch after the corrected forward = %v", got.err)
+	}
+	if calls := h.dialer.upstream("edr").callLog(); len(calls) != 1 || calls[0].args != `{"host":"ok"}` {
+		t.Fatalf("forwarded args = %+v, want the corrected edit", calls)
+	}
+}
+
+// (j) drop is the deny of the interceptor: it refuses the held call, failing
+// closed, and nothing reaches the backend.
+func TestHold_DropRefusesTheCall(t *testing.T) {
+	h := newHoldHarness(t, holdOpts{})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := h.dispatchAsync(ctx, "edr.isolate_host")
+	h.waitPending(1)
+	id := h.gw.PendingHolds()[0].ID
+
+	if err := h.gw.DropHold(id, "operator-x"); err != nil {
+		t.Fatalf("DropHold: %v", err)
+	}
+	got := <-done
+	var denied *HoldDeniedError
+	if !errors.As(got.err, &denied) {
+		t.Fatalf("Dispatch after a drop = %v, want *HoldDeniedError", got.err)
+	}
+	if calls := h.dialer.upstream("edr").callLog(); len(calls) != 0 {
+		t.Fatalf("a dropped call reached the upstream: %+v", calls)
+	}
+}
+
 // hasRow reports whether the trail holds a row with this outcome, reason
 // and analyst identity.
 func hasRow(rows []audit.Record, outcome audit.Outcome, reason, identity string) bool {

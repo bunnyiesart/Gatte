@@ -14,18 +14,23 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"time"
 
 	"github.com/bunnyiesart/Gatte/internal/admin"
 	"github.com/bunnyiesart/Gatte/internal/config"
+	"github.com/bunnyiesart/Gatte/internal/gateway"
 	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
+	"github.com/bunnyiesart/Gatte/internal/intercept"
 	"github.com/bunnyiesart/Gatte/internal/visible"
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
 
-func cmdHold(args []string, stdout, stderr io.Writer) int {
+func cmdHold(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		holdUsage(stderr)
 		return exitCannotRun
@@ -36,6 +41,10 @@ func cmdHold(args []string, stdout, stderr io.Writer) int {
 		return holdList(rest, stdout, stderr)
 	case "approve", "deny":
 		return holdDecision(sub, rest, stdout, stderr)
+	case "show":
+		return holdShow(rest, stdout, stderr)
+	case "forward", "drop":
+		return holdForwardDrop(sub, rest, stdin, stdout, stderr)
 	case "-h", "--help", "help":
 		holdUsage(stdout)
 		return exitOK
@@ -51,6 +60,9 @@ func holdUsage(w io.Writer) {
   mcp-gateway hold list    [-config FILE] [-json]
   mcp-gateway hold approve [-config FILE] [-wait 2m] [-json] ID
   mcp-gateway hold deny    [-config FILE] [-wait 2m] [-json] ID
+  mcp-gateway hold show    [-config FILE] [-json] [ID]
+  mcp-gateway hold forward [-config FILE] [-args FILE] ID
+  mcp-gateway hold drop    [-config FILE] ID
 
 A sensitive tool call the operator opted in to holding (design/adr/0066) is
 parked between the gateway's allowed record and the forward, until it is
@@ -59,7 +71,7 @@ approval forwards; a denial, a timeout and a caller that hangs up all refuse.
 
 list reads the queue from the database, with no running gateway: the held
 calls awaiting a decision, each with the analyst, the tool and the deadline.
-The full id is in -json and is what approve and deny name.
+The full id is in -json and is what every other subcommand names.
 
 approve and deny reach the RUNNING gateway, through a row it takes on SIGHUP
 (like reload and redial): the decision is delivered to the goroutine blocked
@@ -68,13 +80,193 @@ attributed (acts-tool) hold-decision audit row, so the decision is on the
 trail. A hold that is no longer pending -- already decided, expired, or lost
 to a restart -- is reported "not pending"; nothing changed.
 
+show, forward and drop are the interceptor (design/adr/0070): they reach the
+running gateway over its loopback channel ([hold] intercept_socket), the only
+path that carries the call's arguments. show prints a parked call's full
+arguments; forward sends it on, unchanged or with the edited arguments read
+from -args FILE (- for standard input); drop refuses it. forward and drop are
+answered at once, not over SIGHUP, so they take no -wait. Only the arguments
+may be edited; the tool, the caller and the backend are fixed.
+
 -wait is how long to wait for serve's answer; serve takes the decision later
 if it is busy, and "pending" is printed.
 
 Exit codes: 0 ok, 1 ran and found a problem (a decision refused or still
-pending), 2 could not run (serve is not running on this database, or the file
-does not load here).
+pending), 2 could not run (serve is not running on this database, the
+interceptor channel is off or unreachable, or the file does not load here).
 `)
+}
+
+// holdInterceptClient builds the loopback-channel client, or fails when no
+// [hold] intercept_socket is configured. The plaintext arguments travel only
+// over this socket (design/adr/0070).
+func holdInterceptClient(e *opEnv) (*intercept.Client, bool) {
+	path := e.cfg.Hold.InterceptSocket
+	if path == "" {
+		fmt.Fprintln(e.stderr, "the interceptor channel is off: set [hold] intercept_socket to inspect, forward or drop a held call's arguments.")
+		return nil, false
+	}
+	return intercept.NewClient(path), true
+}
+
+// interceptJSON is the -json shape of one active intercept, with the full
+// plaintext arguments.
+type interceptJSON struct {
+	ID       string          `json:"id"`
+	Subject  string          `json:"subject"`
+	Tool     string          `json:"tool"`
+	Upstream string          `json:"upstream"`
+	Args     json.RawMessage `json:"args"`
+	Created  time.Time       `json:"created"`
+	Deadline time.Time       `json:"deadline"`
+}
+
+func holdShow(args []string, stdout, stderr io.Writer) int {
+	fs, configPath := opFlagSet("hold show", stderr)
+	asJSON := fs.Bool("json", false, "print JSON instead of a readable block")
+	positional, code, ok := parseInterspersedWith(fs, args, stdout, stderr, holdUsage)
+	if !ok {
+		return code
+	}
+	if len(positional) > 1 {
+		fmt.Fprint(stderr, "hold show takes at most one argument: the hold id\n")
+		return exitCannotRun
+	}
+	return opRun(*configPath, stdout, stderr, func(e *opEnv) int {
+		client, ok := holdInterceptClient(e)
+		if !ok {
+			return exitCannotRun
+		}
+		list, err := client.List(e.ctx())
+		if err != nil {
+			fmt.Fprintf(e.stderr, "hold show: %s\n", cliInterceptErr(err))
+			return exitCannotRun
+		}
+		if len(positional) == 1 {
+			id := positional[0]
+			for _, it := range list {
+				if it.ID == id {
+					list = []intercept.Intercept{it}
+					break
+				}
+			}
+			if len(list) != 1 || list[0].ID != id {
+				fmt.Fprintf(e.stderr, "no active intercept with id %q; it was decided, expired, or the gateway restarted.\n", id)
+				return exitProblem
+			}
+		}
+		if *asJSON {
+			out := make([]interceptJSON, 0, len(list))
+			for _, it := range list {
+				out = append(out, interceptJSON{ID: it.ID, Subject: it.Subject, Tool: it.Tool, Upstream: it.Upstream,
+					Args: it.Args, Created: it.Created, Deadline: it.Deadline})
+			}
+			if err := opJSON(e.stdout, out); err != nil {
+				fmt.Fprintf(e.stderr, "writing json: %v\n", err)
+				return exitCannotRun
+			}
+			return exitOK
+		}
+		if len(list) == 0 {
+			fmt.Fprintln(e.stdout, "No sensitive call is awaiting a decision.")
+			return exitOK
+		}
+		for _, it := range list {
+			fmt.Fprintf(e.stdout, "id:       %s\nanalyst:  %s\ntool:     %s\nbackend:  %s\ndeadline: %s\narguments:\n%s\n\n",
+				it.ID, visible.Escape(it.Subject), visible.Escape(it.Tool), visible.Escape(it.Upstream),
+				opTime(it.Deadline), string(it.Args))
+		}
+		fmt.Fprintf(e.stdout, "Forward with %s, or drop with %s.\n", e.cmd("hold forward"), e.cmd("hold drop"))
+		return exitOK
+	})
+}
+
+func holdForwardDrop(sub string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs, configPath := opFlagSet("hold "+sub, stderr)
+	var argsFile *string
+	if sub == "forward" {
+		argsFile = fs.String("args", "", "forward with the edited JSON arguments read from this file (- for standard input)")
+	}
+	positional, code, ok := parseInterspersedWith(fs, args, stdout, stderr, holdUsage)
+	if !ok {
+		return code
+	}
+	if len(positional) != 1 {
+		fmt.Fprintf(stderr, "hold %s takes exactly one argument: the hold id\n", sub)
+		return exitCannotRun
+	}
+	actor, err := cliActor()
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return exitCannotRun
+	}
+	var replacement []byte
+	if sub == "forward" && *argsFile != "" {
+		replacement, err = readArgsFile(*argsFile, stdin)
+		if err != nil {
+			fmt.Fprintf(stderr, "reading -args: %v\n", err)
+			return exitCannotRun
+		}
+	}
+	id := positional[0]
+	return opRun(*configPath, stdout, stderr, func(e *opEnv) int {
+		client, ok := holdInterceptClient(e)
+		if !ok {
+			return exitCannotRun
+		}
+		if sub == "forward" {
+			err = client.Forward(e.ctx(), id, actor.Identity(), replacement)
+		} else {
+			err = client.Drop(e.ctx(), id, actor.Identity())
+		}
+		if err != nil {
+			fmt.Fprintf(e.stderr, "hold %s: %s\n", sub, cliInterceptErr(err))
+			if errors.Is(err, intercept.ErrNotFound) || errors.Is(err, intercept.ErrBadReplacement) {
+				return exitProblem
+			}
+			return exitCannotRun
+		}
+		verb := "forwarded"
+		if sub == "drop" {
+			verb = "dropped"
+		}
+		if sub == "forward" && len(replacement) > 0 {
+			verb = "forwarded with edited arguments"
+		}
+		fmt.Fprintf(e.stdout, "Held call %s; the audit trail carries the decision.\n", verb)
+		return exitOK
+	})
+}
+
+// readArgsFile reads the edited argument body from path, or from in when path
+// is "-". The gateway validates that it is JSON; this only reads the bytes,
+// bounded by the gateway's replacement cap so a huge file is refused here
+// rather than on the wire.
+func readArgsFile(path string, in io.Reader) ([]byte, error) {
+	limit := int64(gateway.MaxReplacementBytes) + 1
+	if path == "-" {
+		return io.ReadAll(io.LimitReader(in, limit))
+	}
+	f, err := os.Open(path) // #nosec G304 G703 -- an operator's own file, named on the command line
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+// cliInterceptErr turns an intercept client error into one line for a person.
+func cliInterceptErr(err error) string {
+	switch {
+	case errors.Is(err, intercept.ErrUnavailable):
+		return "the interceptor channel is unreachable: is serve running, on this configuration, with [hold] intercept_socket set?"
+	case errors.Is(err, intercept.ErrNotFound):
+		return "no active intercept with that id; it was decided, expired, or the gateway restarted. Nothing changed."
+	case errors.Is(err, intercept.ErrBadReplacement):
+		return "the edited arguments are not valid JSON; nothing was forwarded and the call is still parked."
+	default:
+		return err.Error()
+	}
 }
 
 // holds returns the pending-hold mirror store, wired to SQLite. The concrete

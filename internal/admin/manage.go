@@ -22,6 +22,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/bunnyiesart/Gatte/internal/catalog"
 	"github.com/bunnyiesart/Gatte/internal/config"
 	"github.com/bunnyiesart/Gatte/internal/egress"
 	"github.com/bunnyiesart/Gatte/internal/registry"
@@ -92,6 +93,16 @@ type ManageDeps struct {
 	// is on PATH), or why it cannot, in words an operator can act on. nil
 	// port: it cannot.
 	OCIRuntime func() error
+	// CatalogSource fetches the Docker MCP catalog.yaml, and CatalogResolver
+	// resolves a qualified tag reference to its index digest with skopeo
+	// (design/adr/0067 §5). Both are the operator host's operation-time ports:
+	// the fetch needs egress and the resolve shells out to skopeo on a podman
+	// host, exactly the environment the oci register already assumes. nil
+	// ports make the catalog browse and resolve answer feature_disabled, and
+	// whoami drops FeatureCatalogImport, so the console never draws its link
+	// (the Docker image ships neither skopeo nor podman).
+	CatalogSource   catalog.CatalogSource
+	CatalogResolver catalog.IndexResolver
 	// Deregister removes the entry and everything keyed by its name.
 	Deregister func(ctx context.Context, cfg *config.Config, name string) (adminapi.DeregisterResult, error)
 	// Sign signs one entry with the root key.

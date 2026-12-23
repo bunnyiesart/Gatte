@@ -31,6 +31,11 @@
 
 {{if eq .Kind "oci"}}
 <section>
+  {{if .Catalog}}<p class="sub"><a href="{{$base}}/servers/new/catalog">Import from the Docker MCP catalog &rarr;</a> &mdash; pick a ready image and this form opens prefilled, pinned to its resolved digest.</p>{{end}}
+  {{with .Import}}
+  <div class="notice" role="note">{{template "dot"}}<p>Prefilled from the Docker MCP catalog. Origin: <b>{{vis .OriginState}}</b>{{if .ProvenanceCommit}} &middot; provenance commit <code>{{vis .ProvenanceCommit}}</code>{{end}}. Review the pinned image, the network and the names below, then Add and approve the configuration.{{if not .OriginVerified}} The image carries no verifiable origin signature (the case for every <code>mcp/</code> image today); this does not block the import &mdash; it is held by the digest pin and your own signature.{{end}}</p></div>
+  {{if .LiteralEnvNames}}<div class="notice" role="note">{{template "dot"}}<p>The catalog gives a literal value for {{range $i, $n := .LiteralEnvNames}}{{if $i}}, {{end}}<code>{{vis $n}}</code>{{end}}. The container model has no field for a value, so none is imported &mdash; place each in the vault by name.</p></div>{{end}}
+  {{end}}
   {{with .OCIForm}}
   <form class="group form" method="post" action="{{$base}}/servers">
     <input type="hidden" name="csrf" value="{{$csrf}}">

@@ -282,7 +282,15 @@ type serverNewData struct {
 	// OCI: the backend lists FeatureOCIRegister, so the Container form is
 	// offered. Without it (no podman, as on the Docker image) the choice is
 	// not drawn at all (design/adr/0059 §3).
-	OCI             bool
+	OCI bool
+	// Catalog: the backend lists FeatureCatalogImport, so the oci via shows an
+	// "import from the Docker MCP catalog" link (design/adr/0067 §5). It needs
+	// podman too, so it never appears without OCI.
+	Catalog bool
+	// Import, set only when the oci form was prefilled from a catalog entry,
+	// carries the origin state, provenance commit and literal env var names
+	// shown above the form (design/adr/0067 §5); nil for a blank add.
+	Import          *catalogImport
 	Root            bool
 	AuthKinds       []struct{ Value, Label string }
 	RemoteAuthKinds []struct{ Value, Label string }
@@ -314,7 +322,8 @@ func (f *Front) serverNewPage(w http.ResponseWriter, r *http.Request) {
 
 // newServerData is the add page's fixed part, for the form kind.
 func (f *Front) newServerData(r *http.Request, kind string) serverNewData {
-	return serverNewData{Kind: kind, OCI: f.feature(r.Context(), adminapi.FeatureOCIRegister), Root: f.acc != nil,
+	return serverNewData{Kind: kind, OCI: f.feature(r.Context(), adminapi.FeatureOCIRegister),
+		Catalog: f.feature(r.Context(), adminapi.FeatureCatalogImport), Root: f.acc != nil,
 		AuthKinds: authKinds, RemoteAuthKinds: remoteAuthKinds, RemoteKinds: remoteKinds, MaxDocMiB: adminapi.MaxUpstreamDocumentBytes >> 20}
 }
 

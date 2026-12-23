@@ -1273,6 +1273,37 @@ components:
         holds:
           type: array
           items: {$ref: '#/components/schemas/PendingHold'}
+    Intercept:
+      type: object
+      description: |
+        One active intercept with its plaintext argument body
+        (design/adr/0070 Decisão 2). Unlike PendingHold it carries the
+        arguments, for inspect and edit; they are never persisted.
+      required: [id, subject, tool, upstream, args, created, deadline]
+      properties:
+        id: {type: string, description: The intercept id a decision names.}
+        subject: {type: string, description: The analyst whose call is held.}
+        tool: {type: string, description: The namespaced tool called.}
+        upstream: {type: string, description: The backend the call would reach.}
+        args: {description: The plaintext argument body, for inspect and edit.}
+        created: {type: string, format: date-time}
+        deadline: {type: string, format: date-time, description: When the call fails closed if not decided.}
+    Intercepts:
+      type: object
+      required: [intercepts]
+      properties:
+        intercepts:
+          type: array
+          items: {$ref: '#/components/schemas/Intercept'}
+    ForwardInterceptRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        A forward's body. Omit `replacement` to forward unchanged; set it to
+        forward with those edited arguments in place of the original
+        (design/adr/0070 Decisão 3).
+      properties:
+        replacement: {description: The edited argument body, or absent to forward as is.}
     MaintenanceList:
       type: object
       required: [upstreams]
@@ -2456,6 +2487,83 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ServeRequest'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/catalog:
+    get:
+      operationId: catalogServers
+      tags: [upstreams]
+      x-gatte-socket: [operator]
+      summary: "The Docker MCP catalog's importable `type: server` entries (`mcp-gateway catalog list`). Feature `catalog_import`."
+      description: |
+        Read-only (design/adr/0067 §5): fetch the catalog.yaml over the
+        operator host's egress and list its `type: server` entries, the only
+        kind importable as an oci upstream. The image shown is a TAG, for
+        display; `GET /v1/catalog/{name}` resolves and pins the index digest.
+        Listed only alongside `console_manages` and only where podman is on
+        PATH (the same host gate as `oci_register`). It registers nothing.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [servers]
+                properties:
+                  servers:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, image]
+                      properties:
+                        name: {type: string}
+                        image: {type: string}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/catalog/{name}:
+    get:
+      operationId: resolveCatalogEntry
+      tags: [upstreams]
+      x-gatte-socket: [operator]
+      summary: Resolve one catalog entry's index digest and return the oci entry an import would register, prefilled, or a refusal (`mcp-gateway catalog show`). Feature `catalog_import`.
+      description: |
+        Qualifies and grammar-checks the entry's ref, resolves the
+        manifest-list (index) digest with skopeo, and returns the exact oci
+        entry an import would register, PREFILLED -- image pinned to the index
+        digest, network `none`, vault NAMES only -- with the best-effort origin
+        state (display only, never a gate; design/adr/0067 §3), or a typed
+        refusal naming the catalog field that does not map (remote/poci,
+        run.command, run.volumes until design/adr/0068, per-host allowHosts, or
+        an invalid name). It NEVER registers: the write is the operator's
+        explicit `POST /v1/upstreams` after they confirm the prefilled form
+        (design/adr/0067 §5).
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: The prefilled oci entry, or a refusal under `refusal`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [name]
+                properties:
+                  name: {type: string}
+                  image: {type: string}
+                  network: {type: string}
+                  env_var_names: {type: array, items: {type: string}}
+                  literal_env_names: {type: array, items: {type: string}}
+                  origin_state: {type: string}
+                  origin_verified: {type: boolean}
+                  provenance_commit: {type: string}
+                  refusal:
+                    type: object
+                    required: [field, reason]
+                    properties:
+                      field: {type: string}
+                      reason: {type: string}
+        default: {$ref: '#/components/responses/Error'}
   /v1/holds:
     get:
       operationId: pendingHolds
@@ -2532,6 +2640,83 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ServeRequest'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/intercepts:
+    get:
+      operationId: listIntercepts
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: The active intercepts, with their plaintext arguments (`mcp-gateway hold show`). Feature `intercept`.
+      description: |
+        Read from the gateway's live loopback channel (design/adr/0070
+        Decisão 2): the parked calls, each with the argument body an operator
+        inspects and may edit before forwarding. The body is served only over
+        this channel and is never persisted. Listed only when the gateway has
+        `[hold] intercept_socket` configured.
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Intercepts'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/intercepts/{id}/forward:
+    post:
+      operationId: forwardIntercept
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: Forward the held call named by `id`, as is or edited (`mcp-gateway hold forward`). Feature `intercept`.
+      description: |
+        Clear the parked call to the backend (design/adr/0070 Decisão 3). A
+        non-empty `replacement` forwards it with those edited arguments in
+        place of the original; omit it to forward unchanged. Only the
+        arguments change -- the tool, caller and backend are fixed, so the
+        forward is the same authorized call. An edit that is not valid JSON is
+        refused (`invalid_argument`) and the call stays parked; an id that is
+        no longer active comes back `not_found`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ForwardInterceptRequest'}
+      responses:
+        '200':
+          description: Forwarded.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/intercepts/{id}/drop:
+    post:
+      operationId: dropIntercept
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: Drop the held call named by `id`, the fail-closed refusal (`mcp-gateway hold drop`). Feature `intercept`.
+      description: |
+        Refuse the parked call (design/adr/0070 Decisão 3): nothing reaches
+        the backend, the same fail-closed outcome as a denial. An id that is
+        no longer active comes back `not_found`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: Dropped.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: false}
         default: {$ref: '#/components/responses/Error'}
   /v1/quota:
     get:

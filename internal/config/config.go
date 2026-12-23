@@ -493,6 +493,17 @@ type Hold struct {
 	// have parked at once (Decisão 6). A pointer with no off switch, for
 	// the same reason.
 	MaxPendingPerAnalyst *int `toml:"max_pending_per_analyst"`
+
+	// InterceptSocket is the path of the loopback UNIX socket serve opens for
+	// the interceptor's body-carrying operations -- inspecting a held call's
+	// arguments and forwarding it as is or edited (design/adr/0070). Empty
+	// (the default) leaves the interceptor channel off: a held call can still
+	// be approved or denied over the SIGHUP control path, but its arguments
+	// cannot be inspected or edited. The plaintext body is served only over
+	// this socket and never written to the database or the volume. The
+	// socket's directory, and every one above it, must be trusted exactly as
+	// the operator socket's is; serve gates it to [admin] operator_group.
+	InterceptSocket string `toml:"intercept_socket"`
 }
 
 // MinHoldTimeout is the shortest hold deadline the file may ask for. Same

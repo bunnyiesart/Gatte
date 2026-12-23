@@ -1,8 +1,10 @@
 package gatteweb
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +128,155 @@ func TestHoldDecide_WithoutTheFeatureShows404AndNoButtons(t *testing.T) {
 	f.routes().ServeHTTP(w, httptest.NewRequest("POST", "/holds/a1b2c3d4e5f600112233445566778899/approve", nil))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("POST approve without the feature = %d, want 404", w.Code)
+	}
+}
+
+// TestHoldsPage_InterceptorModeShowsArgsAndForwardDrop: with the interceptor
+// channel on (FeatureIntercept), the Holds tab becomes the interceptor -- each
+// parked call shows its PLAINTEXT arguments in an editable box with Forward and
+// Drop, not a hash with Approve/Deny (design/adr/0070).
+func TestHoldsPage_InterceptorModeShowsArgsAndForwardDrop(t *testing.T) {
+	f, c := testFrontOn(t)
+	c.Server.AddFeature(adminapi.FeatureIntercept)
+
+	w := httptest.NewRecorder()
+	f.routes().ServeHTTP(w, httptest.NewRequest("GET", "/holds", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /holds: %d\n%s", w.Code, w.Body)
+	}
+	s := w.Body.String()
+	for _, want := range []string{
+		"<details", "sub-ana", "edr.isolate_host",
+		`name="args"`, ">Forward<", ">Drop<", `name="csrf"`,
+		"/holds/beadfeed00112233445566778899aabb/forward",
+		"/holds/0ff1ce00112233445566778899aabbcc/drop",
+		// The plaintext argument value is shown in the box (never a hash here).
+		"WIN-204",
+		// The interceptor explainer, not the hash-queue one.
+		"forward the call as is or edited",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("the interceptor page is missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"Args hash", ">Approve<", ">Deny<"} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("the interceptor page still shows the hash-queue element %q", unwanted)
+		}
+	}
+}
+
+// TestHoldForwardAsIs_SendsNoReplacementAndDrop: a Forward the operator did NOT
+// edit (the box still equals what was shown) reaches the backend AS IS -- an
+// empty replacement, never the re-indented copy (design/adr/0070 Decisão 3) --
+// and a drop refuses the other; the queue then empties.
+func TestHoldForwardAsIs_SendsNoReplacementAndDrop(t *testing.T) {
+	f, c := testFrontOn(t)
+	c.Server.AddFeature(adminapi.FeatureIntercept)
+
+	// The box is pre-filled with the pretty-printed arguments; an untouched
+	// Forward submits that exact body back as args == args_original.
+	edrBox := prettyJSON(json.RawMessage(`{"host":"WIN-204","reason":"triage"}`))
+	asIs := url.Values{"args": {edrBox}, "args_original": {edrBox}}
+	if body := postForm(t, f, "/holds/beadfeed00112233445566778899aabb/forward", asIs); !strings.Contains(body, "Forwarded as is.") {
+		t.Fatalf("an untouched forward did not read as forwarded as is:\n%s", body)
+	}
+	if repl, edited := c.Server.LastForward(); edited || len(repl) != 0 {
+		t.Errorf("an untouched forward sent a replacement (edited=%v, bytes=%q); it must forward as is", edited, repl)
+	}
+
+	// It left the queue; the other call remains.
+	w := httptest.NewRecorder()
+	f.routes().ServeHTTP(w, httptest.NewRequest("GET", "/holds", nil))
+	s := w.Body.String()
+	if strings.Contains(s, "beadfeed00112233445566778899aabb") {
+		t.Error("the forwarded intercept is still listed")
+	}
+	if !strings.Contains(s, "casemgmt.close_case") {
+		t.Error("the other active intercept vanished")
+	}
+
+	// Drop the remaining one; the queue is then empty.
+	if body := postForm(t, f, "/holds/0ff1ce00112233445566778899aabbcc/drop", url.Values{}); !strings.Contains(body, "Dropped.") {
+		t.Fatalf("the drop result does not read as dropped:\n%s", body)
+	}
+	w = httptest.NewRecorder()
+	f.routes().ServeHTTP(w, httptest.NewRequest("GET", "/holds", nil))
+	if !strings.Contains(w.Body.String(), "No sensitive call is awaiting a decision.") {
+		t.Fatalf("queue not empty after forward+drop:\n%s", w.Body)
+	}
+}
+
+// TestHoldForwardEdited_CarriesTheOperatorsBytes: a Forward whose box was
+// CHANGED is an edit -- the replacement carries the operator's exact submitted
+// bytes (not a canonicalised copy), and the result says so (design/adr/0070).
+func TestHoldForwardEdited_CarriesTheOperatorsBytes(t *testing.T) {
+	f, c := testFrontOn(t)
+	c.Server.AddFeature(adminapi.FeatureIntercept)
+
+	original := prettyJSON(json.RawMessage(`{"host":"WIN-204","reason":"triage"}`))
+	editedBody := `{"host":"WIN-204","reason":"triage","note":"reviewed-by-operator"}`
+	edit := url.Values{"args": {editedBody}, "args_original": {original}}
+	if body := postForm(t, f, "/holds/beadfeed00112233445566778899aabb/forward", edit); !strings.Contains(body, "Forwarded with your edits.") {
+		t.Fatalf("an edited forward did not read as edited:\n%s", body)
+	}
+	repl, edited := c.Server.LastForward()
+	if !edited || string(repl) != editedBody {
+		t.Errorf("an edited forward sent (edited=%v, bytes=%q), want the operator's exact bytes %q", edited, repl, editedBody)
+	}
+}
+
+// TestHoldForwardAsIs_ToleratesBrowserCRLF: a browser submits a <textarea>
+// with CRLF line endings while the hidden args_original keeps LF, so a Forward
+// the operator did NOT touch arrives with CRLF-vs-LF differences only. It must
+// still be classified as-is (an empty replacement), which is exactly what the
+// newline normalisation in holdForward buys. Without it, every untouched
+// forward of a multi-line body would be mis-audited as an edit.
+func TestHoldForwardAsIs_ToleratesBrowserCRLF(t *testing.T) {
+	f, c := testFrontOn(t)
+	c.Server.AddFeature(adminapi.FeatureIntercept)
+
+	lf := prettyJSON(json.RawMessage(`{"host":"WIN-204","reason":"triage"}`)) // multi-line, LF
+	crlf := strings.ReplaceAll(lf, "\n", "\r\n")                              // what a browser submits
+	form := url.Values{"args": {crlf}, "args_original": {lf}}
+	if body := postForm(t, f, "/holds/beadfeed00112233445566778899aabb/forward", form); !strings.Contains(body, "Forwarded as is.") {
+		t.Fatalf("a CRLF-only difference was not treated as an untouched forward:\n%s", body)
+	}
+	if repl, edited := c.Server.LastForward(); edited || len(repl) != 0 {
+		t.Errorf("a CRLF-only forward sent a replacement (edited=%v, bytes=%q); it must forward as is", edited, repl)
+	}
+}
+
+// TestNormalizeNewlines folds CRLF and lone CR to LF, and leaves LF-only text
+// unchanged.
+func TestNormalizeNewlines(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"a\r\nb", "a\nb"},
+		{"a\rb", "a\nb"},
+		{"a\nb", "a\nb"},
+		{"a\r\nb\rc\nd", "a\nb\nc\nd"},
+		{"plain", "plain"},
+	} {
+		if got := normalizeNewlines(c.in); got != c.want {
+			t.Errorf("normalizeNewlines(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestHoldInterceptWithoutTheFeature_404: without FeatureIntercept the console
+// cannot reach the live channel, so a forward/drop POST is not forwarded (404)
+// -- the fail-closed gate matching holdForward/holdDrop's holdIntercepts check.
+func TestHoldInterceptWithoutTheFeature_404(t *testing.T) {
+	f := testFront(t) // default seed: FeatureIntercept off
+	for _, path := range []string{
+		"/holds/beadfeed00112233445566778899aabb/forward",
+		"/holds/beadfeed00112233445566778899aabb/drop",
+	} {
+		w := httptest.NewRecorder()
+		f.routes().ServeHTTP(w, httptest.NewRequest("POST", path, nil))
+		if w.Code != http.StatusNotFound {
+			t.Errorf("POST %s without the feature = %d, want 404", path, w.Code)
+		}
 	}
 }
 

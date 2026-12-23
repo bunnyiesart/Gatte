@@ -4,7 +4,45 @@
 <div class="head">
   <h1>Holds</h1>
 </div>
-<p class="sub">Sensitive calls parked for a decision (ADR-0066). Each is refused if it is not approved before its deadline.</p>
+{{if .CanIntercept}}
+<p class="sub">Sensitive calls parked before egress (ADR-0066/0070). Inspect the arguments, forward the call as is or edited, or drop it. Each is refused if it is not decided before its deadline.</p>
+
+<section>
+  {{if .Intercepts}}
+  <div class="group">
+    {{range .Intercepts}}
+    <details class="hold" open>
+      <summary>
+        <span class="t-title"><b>{{vis .Subject}}</b> · <span class="mono">{{vis .Tool}}</span></span>
+        <span class="badge {{if .Soon}}danger{{else}}pending{{end}}">{{template "dot"}}expires {{.Expires}}</span>
+      </summary>
+      <dl class="kv">
+        <dt>Upstream</dt><dd class="mono">{{vis .Upstream}}</dd>
+        <dt>Full id</dt><dd class="mono">{{vis .ID}}</dd>
+        <dt>Created</dt><dd>{{time .Created}}</dd>
+        <dt>Deadline</dt><dd>{{time .Deadline}}</dd>
+      </dl>
+      <form method="post" action="{{$base}}/holds/{{.ID}}/forward">
+        <input type="hidden" name="csrf" value="{{$csrf}}">
+        <input type="hidden" name="args_original" value="{{.Args}}">
+        <label class="field">
+          <span class="field-label">Arguments (edit to change what the backend receives)</span>
+          <textarea name="args" rows="10" spellcheck="false" class="mono">{{.Args}}</textarea>
+        </label>
+        <div class="form-end"><span class="btn-pair">
+          <button class="btn primary">Forward</button>
+        </span></div>
+      </form>
+      <form method="post" action="{{$base}}/holds/{{.ID}}/drop"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn destructive">Drop</button></form>
+    </details>
+    {{end}}
+  </div>
+  {{else if not $.Error}}
+  <div class="group empty-state"><p>No sensitive call is awaiting a decision.</p></div>
+  {{end}}
+</section>
+{{else}}
+<p class="sub">Sensitive calls parked for a decision (ADR-0066). Each is refused if it is not approved before its deadline. The interceptor channel is off, so arguments are shown as a hash; turn on <code>[hold] intercept_socket</code> to inspect and edit them.</p>
 
 <section>
   {{if .Holds}}
@@ -37,5 +75,6 @@
   <div class="group empty-state"><p>No sensitive call is awaiting a decision.</p></div>
   {{end}}
 </section>
+{{end}}
 {{end}}
 {{template "bottom" .}}

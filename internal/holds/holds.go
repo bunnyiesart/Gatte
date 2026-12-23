@@ -22,6 +22,7 @@ package holds
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -38,9 +39,18 @@ var ErrTooManyPending = errors.New("holds: too many pending holds for this analy
 // Dispatch goroutine over the hold's channel. Operator is the identity the
 // trail attributes the decision to -- "who let this act out" (ADR-0066
 // Decisão 4/5).
+//
+// Replace and Args carry the modify-before-forward of ADR-0070: when
+// Approved is true and Replace is true, Args is the edited argument body the
+// call is forwarded with, in place of the original. Args never leaves the
+// serve process's memory -- it rides this in-memory channel, never SQLite or
+// the volume (ADR-0070 Decisão 2). Replace is false for a plain forward and
+// is meaningless when Approved is false (a drop forwards nothing).
 type Resolution struct {
 	Approved bool
 	Operator string
+	Replace  bool
+	Args     json.RawMessage
 }
 
 // Hold is one sensitive call parked between the `allowed` record and the
@@ -52,10 +62,16 @@ type Hold struct {
 	Subject  string
 	Tool     string
 	Upstream string
-	// ArgsHash is a hex SHA-256 of the call arguments, never the plaintext
-	// body: an acts-tool's arguments carry IOCs and case data, and the
-	// trail already keeps no body (ADR-0066 Decisão 4).
+	// ArgsHash is a hex SHA-256 of the call arguments. It is the only
+	// fingerprint of the body that the durable mirror keeps (ADR-0066
+	// Decisão 4); the plaintext in Args below is never mirrored.
 	ArgsHash string
+	// Args is the plaintext argument body, held in memory only for the life
+	// of the active hold so an operator can inspect and edit it before the
+	// forward (ADR-0070 Decisão 2). It is never written to the mirror, the
+	// control table or any file: View (the mirror projection) deliberately
+	// omits it, and only Active carries it to the live loopback channel.
+	Args     json.RawMessage
 	Created  time.Time
 	Deadline time.Time
 	// resolve is buffered with capacity one so Resolve never blocks and a
@@ -68,13 +84,30 @@ type Hold struct {
 // gateway's timeout and the caller's context.
 func (h *Hold) Wait() <-chan Resolution { return h.resolve }
 
-// View is a read-only projection of a pending hold, for `hold list`.
+// View is a read-only projection of a pending hold, for `hold list` and the
+// durable mirror. It carries the hash, never the plaintext body: a View may
+// be written to SQLite, and the body may not (ADR-0066 Decisão 4).
 type View struct {
 	ID       string
 	Subject  string
 	Tool     string
 	Upstream string
 	ArgsHash string
+	Created  time.Time
+	Deadline time.Time
+}
+
+// Active is a read-only projection of a pending hold that DOES carry the
+// plaintext argument body (ADR-0070 Decisão 2), for the live loopback
+// channel an operator inspects and modifies a held call over. It is never
+// persisted: nothing writes an Active to SQLite or a file, by contract, which
+// is why it is a separate type from View rather than a field on it.
+type Active struct {
+	ID       string
+	Subject  string
+	Tool     string
+	Upstream string
+	Args     json.RawMessage
 	Created  time.Time
 	Deadline time.Time
 }
@@ -105,7 +138,14 @@ func NewRegistry(maxPending int) *Registry {
 // Create records a new pending hold for subject, or returns
 // ErrTooManyPending when the subject is already at its budget. created and
 // deadline come from the gateway's clock; this package reads neither.
-func (r *Registry) Create(subject, tool, upstream, argsHash string, created, deadline time.Time) (*Hold, error) {
+//
+// args is the plaintext argument body, kept in memory on the hold so an
+// operator can inspect and edit it (ADR-0070); argsHash is its durable
+// fingerprint for the mirror. The two are passed separately on purpose: the
+// caller hashes once and the registry never derives one from the other, so a
+// future caller cannot accidentally mirror the plaintext by passing it where
+// the hash is expected.
+func (r *Registry) Create(subject, tool, upstream, argsHash string, args json.RawMessage, created, deadline time.Time) (*Hold, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.perSubject[subject] >= r.maxPending {
@@ -117,6 +157,7 @@ func (r *Registry) Create(subject, tool, upstream, argsHash string, created, dea
 		Tool:     tool,
 		Upstream: upstream,
 		ArgsHash: argsHash,
+		Args:     args,
 		Created:  created,
 		Deadline: deadline,
 		resolve:  make(chan Resolution, 1),
@@ -186,6 +227,28 @@ func (r *Registry) List() []View {
 			Tool:     h.Tool,
 			Upstream: h.Upstream,
 			ArgsHash: h.ArgsHash,
+			Created:  h.Created,
+			Deadline: h.Deadline,
+		})
+	}
+	return out
+}
+
+// Active is every pending hold with its plaintext argument body, for the live
+// loopback channel (ADR-0070 Decisão 2), in no guaranteed order. It is the
+// only read that exposes the body, and only into memory: its callers forward
+// it over the loopback intercept channel and never to a store.
+func (r *Registry) Active() []Active {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]Active, 0, len(r.holds))
+	for _, h := range r.holds {
+		out = append(out, Active{
+			ID:       h.ID,
+			Subject:  h.Subject,
+			Tool:     h.Tool,
+			Upstream: h.Upstream,
+			Args:     h.Args,
 			Created:  h.Created,
 			Deadline: h.Deadline,
 		})

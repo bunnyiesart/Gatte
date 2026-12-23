@@ -11,6 +11,10 @@ func init() {
 		Mount: func(mux *http.ServeMux, f *Front) {
 			mux.HandleFunc("GET /servers", f.serversPage)
 			mux.HandleFunc("GET /servers/new", f.serverNewPage)
+			// The Docker MCP catalog as a source of the oci via, inside
+			// /servers/new -- not a new nav tab (design/adr/0067 §5).
+			mux.HandleFunc("GET /servers/new/catalog", f.catalogList)
+			mux.HandleFunc("GET /servers/new/catalog/{name}", f.catalogPick)
 			mux.HandleFunc("POST /servers", f.serverRegister)
 			mux.HandleFunc("POST /servers/reload", f.serverReload)
 			mux.HandleFunc("GET /servers/{name}", f.serverDetail)

@@ -99,6 +99,12 @@ type Deps struct {
 	// nil: the pending-hold list answers internal.
 	Holds HoldReader
 
+	// Intercept reaches the gateway's live loopback channel for inspect and
+	// modify-before-forward (design/adr/0070). nil when [hold]
+	// intercept_socket is unset: the interceptor routes then answer
+	// feature_disabled, and whoami omits FeatureIntercept.
+	Intercept InterceptPort
+
 	// ManageDeps are the ports of design/adr/0050 (manage.go).
 	ManageDeps
 }

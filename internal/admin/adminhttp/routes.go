@@ -34,6 +34,14 @@ var bodyLimit = map[string]int64{
 	"registerUpstream": 6*adminapi.MaxUpstreamDocumentBytes + MaxBody,
 	"setSecret":        6*adminapi.MaxSecretValueBytes + MaxBody,
 	"putRoles":         6*adminapi.MaxRolesTextBytes + MaxBody,
+	// A forward's replacement is RAW JSON (not a JSON-escaped string), so it
+	// does not need the 6x escaping headroom the documents above do: its bound
+	// is one replacement plus the 64 KiB envelope. The loopback relay
+	// (internal/intercept maxBody) is kept strictly ABOVE this, so any body
+	// that passes here is readable there and an oversize replacement is refused
+	// by the gateway's MaxReplacementBytes with a clean codeBadReplacement (400)
+	// -- never read here and then cut to a 500 at the relay (design/adr/0070).
+	"forwardIntercept": adminapi.MaxInterceptReplacementBytes + MaxBody,
 }
 
 var (
@@ -191,6 +199,42 @@ var table = []route{
 			return 0, nil, adminapi.NewError(adminapi.CodeBadRequest, "id must not be empty").With("field", "id")
 		}
 		v, err := s.o.Service.DenyHold(r.Context(), r.actor, id)
+		return 200, v, err
+	}},
+	{Route{"GET", "/v1/intercepts", "listIntercepts", opSock}, func(s *Server, r *request) (int, any, error) {
+		v, err := s.o.Service.Intercepts(r.Context())
+		return 200, v, err
+	}},
+	{Route{"POST", "/v1/intercepts/{id}/forward", "forwardIntercept", opSock}, func(s *Server, r *request) (int, any, error) {
+		id := r.PathValue("id")
+		if id == "" {
+			return 0, nil, adminapi.NewError(adminapi.CodeBadRequest, "id must not be empty").With("field", "id")
+		}
+		var req adminapi.ForwardInterceptRequest
+		if err := r.decode(&req); err != nil {
+			return 0, nil, err
+		}
+		if err := s.o.Service.ForwardIntercept(r.Context(), r.actor, id, req.Replacement); err != nil {
+			return 0, nil, err
+		}
+		return 200, struct{}{}, nil
+	}},
+	{Route{"POST", "/v1/intercepts/{id}/drop", "dropIntercept", opSock}, func(s *Server, r *request) (int, any, error) {
+		id := r.PathValue("id")
+		if id == "" {
+			return 0, nil, adminapi.NewError(adminapi.CodeBadRequest, "id must not be empty").With("field", "id")
+		}
+		if err := s.o.Service.DropIntercept(r.Context(), r.actor, id); err != nil {
+			return 0, nil, err
+		}
+		return 200, struct{}{}, nil
+	}},
+	{Route{"GET", "/v1/catalog", "catalogServers", opSock}, func(s *Server, r *request) (int, any, error) {
+		v, err := s.o.Service.CatalogServers(r.Context())
+		return 200, v, err
+	}},
+	{Route{"GET", "/v1/catalog/{name}", "resolveCatalogEntry", opSock}, func(s *Server, r *request) (int, any, error) {
+		v, err := s.o.Service.ResolveCatalogEntry(r.Context(), r.PathValue("name"))
 		return 200, v, err
 	}},
 	{Route{"GET", "/v1/quota", "quotaUsage", opSock}, func(s *Server, r *request) (int, any, error) {
@@ -382,6 +426,16 @@ func whoami(s *Server, r *request) (int, any, error) {
 	// And only where podman is (design/adr/0059 §3): never a broken button.
 	if s.o.Service.OCIRegister() {
 		features = append(features, adminapi.FeatureOCIRegister)
+	}
+	// The catalog import is sourced from the oci via and gated the same way:
+	// the catalog ports wired AND podman present (design/adr/0067 §5).
+	if s.o.Service.CatalogImport() {
+		features = append(features, adminapi.FeatureCatalogImport)
+	}
+	// The interceptor's inspect and modify-before-forward, only when the
+	// gateway's loopback channel is configured (design/adr/0070).
+	if s.o.Service.InterceptEnabled() {
+		features = append(features, adminapi.FeatureIntercept)
 	}
 	return 200, adminapi.WhoAmI{
 		APIVersions:     []string{"v1"},

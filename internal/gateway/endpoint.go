@@ -2483,13 +2483,17 @@ func (g *Gateway) Dispatch(ctx context.Context, c Caller, namespacedTool string,
 	// the caller's context ends (each returns a typed refusal). Everything
 	// not held goes straight to the call, unchanged.
 	if sensitive && g.heldTools[namespacedTool] {
-		reacquire, herr := g.hold(ctx, c, namespacedTool, rt.route.upstream, args, release)
+		forward, reacquire, herr := g.hold(ctx, c, namespacedTool, rt.route.upstream, args, release)
 		if herr != nil {
 			return Result{}, herr
 		}
 		// On approval the slot was taken back for the forward; hold it to
 		// the end of Dispatch, as the step-4 slot would have been.
 		defer reacquire()
+		// The operator may have edited the arguments before approving
+		// (design/adr/0070 Decisão 3); forward carries the body to send --
+		// the original, or the edit. The tool and route are unchanged.
+		args = forward
 	}
 
 	// The gateway's own ceiling on one call (ADR-0025), derived from the

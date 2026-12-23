@@ -51,6 +51,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/config"
 	controlsqlite "github.com/bunnyiesart/Gatte/internal/control/sqlite"
 	healthsqlite "github.com/bunnyiesart/Gatte/internal/health/sqlite"
+	historysqlite "github.com/bunnyiesart/Gatte/internal/history/sqlite"
 	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
 	quarantinesqlite "github.com/bunnyiesart/Gatte/internal/quarantine/sqlite"
 	quotasqlite "github.com/bunnyiesart/Gatte/internal/quota/sqlite"
@@ -109,7 +110,7 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 	case "reload":
 		return cmdReload(rest, stdout, stderr)
 	case "hold":
-		return cmdHold(rest, stdout, stderr)
+		return cmdHold(rest, stdin, stdout, stderr)
 	case "admin":
 		return cmdAdmin(rest, stdin, stdout, stderr)
 	case "ui":
@@ -211,6 +212,7 @@ func openStorePath(dbPath string) (*sql.DB, error) {
 		"backend health":    healthsqlite.Migrate,
 		"serve requests":    controlsqlite.Migrate,
 		"pending holds":     holdssqlite.Migrate,
+		"call history":      historysqlite.Migrate,
 	} {
 		if err := migrate(db); err != nil {
 			db.Close()

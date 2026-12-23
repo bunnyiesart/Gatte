@@ -521,6 +521,11 @@ func newAdminService(db *sql.DB, loadCfg func() (*config.Config, error), stderr 
 		// The pending-hold mirror (design/adr/0066): read for the queue, over
 		// the same database the serve process writes it to.
 		Holds: holdssqlite.New(db),
+		// The interceptor's live channel (design/adr/0070): the operator socket
+		// reaches the serve process over its loopback intercept socket to
+		// inspect and edit a held call. nil when [hold] intercept_socket is
+		// unset, which leaves the feature off.
+		Intercept: interceptPortFor(loadCfg),
 		// design/adr/0050: the registry's side of "the console manages
 		// everything", over the same database.
 		ManageDeps: operatorManageDeps(envFor),

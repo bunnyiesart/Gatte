@@ -34,6 +34,7 @@ import (
 
 	"github.com/bunnyiesart/Gatte/internal/admin"
 	"github.com/bunnyiesart/Gatte/internal/atomicfile"
+	"github.com/bunnyiesart/Gatte/internal/catalog"
 	"github.com/bunnyiesart/Gatte/internal/config"
 	gwrest "github.com/bunnyiesart/Gatte/internal/gateway/resthttp"
 	"github.com/bunnyiesart/Gatte/internal/registry"
@@ -58,6 +59,12 @@ func operatorManageDeps(envFor func(*config.Config) *opEnv) admin.ManageDeps {
 			return registerEntry(ctx, envFor(cfg), req)
 		},
 		OCIRuntime: func() error { return podmanOnPath(exec.LookPath) },
+		// The Docker MCP catalog import (design/adr/0067 §5): the public HTTPS
+		// catalog and the skopeo index-digest resolver, the same operation-time
+		// ports the CLI `catalog` family drives, so the console reuses the
+		// domain unchanged. Both default to the public catalog / skopeo on PATH.
+		CatalogSource:   catalog.NewHTTPSCatalog(""),
+		CatalogResolver: catalog.NewSkopeoResolver(""),
 		Deregister: func(_ context.Context, cfg *config.Config, name string) (adminapi.DeregisterResult, error) {
 			out := deregisterEntry(envFor(cfg), name)
 			res := adminapi.DeregisterResult{Name: name, Registered: out.registered, SignatureRemoved: out.signatureRemoved, ToolsForgotten: out.forgotten}

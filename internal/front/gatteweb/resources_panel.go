@@ -37,6 +37,12 @@ type resourcesPanelData struct {
 type resCPU struct {
 	Cores   string
 	Percent string
+	// HasMeter is set when a share was measured, so the panel draws a bar. The
+	// bar's max is the display convention of one core = 100% (there is no --cpus
+	// ceiling on the contract), so MeterValue is the raw percent and a value
+	// above 100 simply fills the bar.
+	HasMeter   bool
+	MeterValue string
 }
 
 type resMem struct {
@@ -44,6 +50,14 @@ type resMem struct {
 	Limit   string
 	Percent string
 	AtLimit bool
+	// HasMeter is set when both the used bytes and a non-zero limit were
+	// measured, so the bar is honest: MeterValue is used bytes against MeterMax,
+	// the real --memory ceiling. MeterLow/MeterHigh mark the 60% and 85% bands.
+	HasMeter   bool
+	MeterValue string
+	MeterMax   string
+	MeterLow   string
+	MeterHigh  string
 }
 
 type resDisk struct {
@@ -126,8 +140,10 @@ func cpuView(res *adminapi.ResourceUsage) resCPU {
 	}
 	p := *res.CPUPercent
 	return resCPU{
-		Cores:   strconv.FormatFloat(p/100, 'f', 2, 64),
-		Percent: trimFloat(p) + "%",
+		Cores:      strconv.FormatFloat(p/100, 'f', 2, 64),
+		Percent:    trimFloat(p) + "%",
+		HasMeter:   true,
+		MeterValue: strconv.FormatFloat(p, 'f', 1, 64),
 	}
 }
 
@@ -142,11 +158,17 @@ func memView(res *adminapi.ResourceUsage) resMem {
 	if res.MemLimitBytes == nil || *res.MemLimitBytes == 0 {
 		return m
 	}
-	m.Limit = humanBytes(*res.MemLimitBytes)
+	limit := *res.MemLimitBytes
+	m.Limit = humanBytes(limit)
 	if res.MemUsedBytes != nil {
-		used, limit := *res.MemUsedBytes, *res.MemLimitBytes
+		used := *res.MemUsedBytes
 		m.AtLimit = used >= limit
 		m.Percent = percent(used, limit)
+		m.HasMeter = true
+		m.MeterValue = strconv.FormatUint(used, 10)
+		m.MeterMax = strconv.FormatUint(limit, 10)
+		m.MeterLow = strconv.FormatUint(limit*3/5, 10)   // 60%
+		m.MeterHigh = strconv.FormatUint(limit*17/20, 10) // 85%
 	}
 	return m
 }

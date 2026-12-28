@@ -56,6 +56,20 @@ func TestResourcesPanel_RendersEachState(t *testing.T) {
 			t.Errorf("measured panel is missing %q\n%s", want, html)
 		}
 	}
+	// The measured panel draws value-driven <meter> gauges, no inline style: the
+	// CPU bar scaled to one core and the memory bar against the real byte limit.
+	for _, want := range []string{
+		`<meter class="gauge"`, `max="100"`, `value="12.4"`, // CPU
+		`class="gauge ok"`, `max="536870912"`, `value="188743680"`, // memory: 180/512 MiB in bytes
+		`aria-label="CPU`, `aria-label="Memory`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("measured panel is missing gauge markup %q\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, "style=") {
+		t.Errorf("measured panel emitted an inline style attribute (CSP forbids it):\n%s", html)
+	}
 	if strings.Contains(html, "n/a (not Gatte-run)") || strings.Contains(html, "Not running") {
 		t.Errorf("measured panel shows a non-running state:\n%s", html)
 	}

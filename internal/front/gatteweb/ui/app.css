@@ -193,6 +193,32 @@ td.end { width: 1%; text-align: right; }
 .badge.danger { background: var(--danger); color: var(--on-danger); }
 .badge.pending { background: var(--field); color: var(--text-2); }
 
+/* ---- resource gauges (design/adr/0072): value-driven <meter> bars. Geometry
+   comes from the element's value/min/max attributes (the CSP forbids inline
+   style, so no width is set from markup); fill color is a status token chosen by
+   class. Color is never alone -- each bar prints its value in .gauge-val beside
+   it. The track is a sunken bevel like the inputs; dark mode swaps tokens only. */
+.gauges dd { display: grid; gap: 4px; margin-top: 2px; }
+.gauge-val { font-size: 12px; }
+meter.gauge {
+  -webkit-appearance: none; appearance: none; width: 100%; height: 14px;
+  border-radius: 0; background: var(--field);
+  border: 1px solid; border-color: var(--lo) var(--hi) var(--hi) var(--lo);
+}
+meter.gauge::-webkit-meter-bar { background: var(--field); border: 0; border-radius: 0; }
+meter.gauge::-webkit-meter-optimum-value,
+meter.gauge::-webkit-meter-suboptimum-value,
+meter.gauge::-webkit-meter-even-less-good-value { background: var(--text-2); }
+meter.gauge::-moz-meter-bar { background: var(--text-2); }
+meter.gauge.ok::-webkit-meter-optimum-value,
+meter.gauge.ok::-webkit-meter-suboptimum-value,
+meter.gauge.ok::-webkit-meter-even-less-good-value { background: var(--ok); }
+meter.gauge.ok::-moz-meter-bar { background: var(--ok); }
+meter.gauge.danger::-webkit-meter-optimum-value,
+meter.gauge.danger::-webkit-meter-suboptimum-value,
+meter.gauge.danger::-webkit-meter-even-less-good-value { background: var(--danger); }
+meter.gauge.danger::-moz-meter-bar { background: var(--danger); }
+
 /* ---- tab strip ---- */
 
 .segmented { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-bottom: 12px; }

@@ -16,6 +16,7 @@ var Commands = []Command{
 	{"sign", "Sign a registry entry so the gateway will serve it."},
 	{"audit", "Read the audit trail."},
 	{"quota", "Show the limits and what each analyst has spent."},
+	{"resources", "Show each managed backend's CPU, memory and disk."},
 	{"access", "Block or unblock one analyst, or list who is blocked."},
 	{"profile", "Create, show, edit or delete a containment profile."},
 	{"maintenance", "Announce planned maintenance, or list it."},

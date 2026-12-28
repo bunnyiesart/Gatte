@@ -228,6 +228,16 @@ func (s *Service) GetUpstream(ctx context.Context, name string) (adminapi.Upstre
 			d.Health = &h.Backends[0]
 		}
 	}
+	// Per-backend resource accounting (design/adr/0072), attached the same way
+	// health is: the transport decides "managed", the sample (if any) the rest.
+	// A resources store that cannot be read leaves d.Resources nil, like health.
+	if s.d.Resources != nil {
+		if by, _, err := s.resources(ctx, []string{d.Name}); err == nil {
+			attachResources(&d.Upstream, by)
+		} else {
+			s.d.Log.Warn("admin: backend resources not read", "detail", err.Error())
+		}
+	}
 	return d, nil
 }
 

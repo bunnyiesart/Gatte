@@ -60,7 +60,13 @@ import (
 // gains an empty table at the next start. Unlike pending_holds it RETAINS the
 // call bodies, sealed at rest; it is written only when an operator turns
 // history on, and nothing writes to it until then.
-const SchemaVersion = 7
+//
+// 8 (ADR-0072): the backend_resources table, the last per-backend resource
+// sample the serve process writes for the management backend to read. A new
+// CREATE TABLE IF NOT EXISTS, so a version-7 file gains an empty table at the
+// next start; it carries only numbers the gateway measured about the
+// containers it runs, never any upstream output.
+const SchemaVersion = 8
 
 // ErrSchemaTooNew means the file was written by a binary that knows a
 // newer schema than this one.

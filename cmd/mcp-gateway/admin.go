@@ -47,6 +47,7 @@ import (
 	holdssqlite "github.com/bunnyiesart/Gatte/internal/holds/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/idp"
 	"github.com/bunnyiesart/Gatte/internal/idp/autheliafile"
+	resourcesqlite "github.com/bunnyiesart/Gatte/internal/resource/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/store"
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
@@ -501,7 +502,10 @@ func newAdminService(db *sql.DB, loadCfg func() (*config.Config, error), stderr 
 		Maintenance: healthsqlite.New(db),
 		// What serve last wrote about its backends and itself: this is
 		// another process and reads it from the same database.
-		Health:     healthsqlite.New(db),
+		Health: healthsqlite.New(db),
+		// What serve last wrote about each managed backend's container
+		// resource use (design/adr/0072), from the same database.
+		Resources:  resourcesqlite.New(db),
 		ServeGrace: reconcileTimeout,
 		Trail:      auditsqlite.New(db),
 		Quota:      base.quotaCounters(),

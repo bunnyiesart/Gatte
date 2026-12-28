@@ -78,9 +78,9 @@ func TestAudit_UntilIsParsedLikeSince(t *testing.T) {
 			t.Errorf("whoami does not list feature %s: %v", f, me.Features)
 		}
 	}
-	// 1.9.0 since design/adr/0059 (remote registered from the console); the
+	// 1.13.0 since design/adr/0072 (per-backend resource accounting); the
 	// whoami features of 1.4.0 through 1.6.0 are still listed above.
-	if me.ContractVersion != "1.12.0" {
+	if me.ContractVersion != "1.13.0" {
 		t.Errorf("contract version %s", me.ContractVersion)
 	}
 }

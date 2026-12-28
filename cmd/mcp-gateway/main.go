@@ -16,6 +16,7 @@
 //	sign                      sign a registry entry
 //	audit                     read the Audit Trail
 //	quota list|usage          per-analyst quota: the policy, and the counters
+//	resources list            per-managed-backend CPU, memory and disk sample
 //	access block|unblock|list per-analyst kill switch
 //	maintenance on|off|list   planned maintenance (upstream maintenance for one backend)
 //	reload                    apply the reloadable configuration to the running serve
@@ -56,6 +57,7 @@ import (
 	quarantinesqlite "github.com/bunnyiesart/Gatte/internal/quarantine/sqlite"
 	quotasqlite "github.com/bunnyiesart/Gatte/internal/quota/sqlite"
 	registrysqlite "github.com/bunnyiesart/Gatte/internal/registry/sqlite"
+	resourcesqlite "github.com/bunnyiesart/Gatte/internal/resource/sqlite"
 	signersqlite "github.com/bunnyiesart/Gatte/internal/signer/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/store"
 )
@@ -101,6 +103,8 @@ func runWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) int 
 		return cmdAudit(rest, stdout, stderr)
 	case "quota":
 		return cmdQuota(rest, stdout, stderr)
+	case "resources":
+		return cmdResources(rest, stdout, stderr)
 	case "access":
 		return cmdAccess(rest, stdout, stderr)
 	case "profile":
@@ -150,6 +154,7 @@ Commands:
   sign         Sign a registry entry so the gateway will serve it.
   audit        Read the audit trail.
   quota        Show the declared limits and what each analyst has spent.
+  resources    Show each managed backend's last CPU, memory and disk sample.
   access       Block or unblock one analyst at once, or list who is blocked.
   profile      Create, show, edit or delete a security containment profile.
   maintenance  Announce planned maintenance of the whole gateway, or list it.
@@ -213,6 +218,7 @@ func openStorePath(dbPath string) (*sql.DB, error) {
 		"serve requests":    controlsqlite.Migrate,
 		"pending holds":     holdssqlite.Migrate,
 		"call history":      historysqlite.Migrate,
+		"backend resources": resourcesqlite.Migrate,
 	} {
 		if err := migrate(db); err != nil {
 			db.Close()

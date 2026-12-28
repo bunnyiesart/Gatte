@@ -12,7 +12,7 @@ import "time"
 
 // ContractVersion is the api/admin.openapi.yaml info.version these types
 // implement.
-const ContractVersion = "1.12.0"
+const ContractVersion = "1.13.0"
 
 // Default socket paths (design/adr/0040 §1).
 const (
@@ -498,6 +498,10 @@ type Upstream struct {
 	UpdatedAt    time.Time `json:"updated_at"`
 	// Health is present with FeatureBackendHealth.
 	Health *BackendHealth `json:"health,omitempty"`
+	// Resources is present with FeatureBackendResources (design/adr/0072):
+	// the last resource sample, or the transport-derived "not Gatte-run"
+	// placeholder. Inherited by UpstreamDetail, which embeds Upstream.
+	Resources *ResourceUsage `json:"resources,omitempty"`
 }
 
 // UpstreamList answers GET /v1/upstreams.

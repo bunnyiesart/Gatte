@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,9 @@ import (
 	quotasqlite "github.com/bunnyiesart/Gatte/internal/quota/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/registry"
 	registrysqlite "github.com/bunnyiesart/Gatte/internal/registry/sqlite"
+	"github.com/bunnyiesart/Gatte/internal/resource"
+	resourcepodman "github.com/bunnyiesart/Gatte/internal/resource/podman"
+	resourcesqlite "github.com/bunnyiesart/Gatte/internal/resource/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/signer"
 	signersqlite "github.com/bunnyiesart/Gatte/internal/signer/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/store"
@@ -201,6 +205,19 @@ type serveStack struct {
 	listener net.Listener
 	gateway  *gateway.Gateway
 	summary  startupSummary
+
+	// Per-backend resource accounting (design/adr/0072). resources reads the
+	// host for the live managed containers; resourceState persists the last
+	// sample for the management backend to read. BOTH nil where there is no
+	// podman -- the published image, this Mac -- so the round's measure step
+	// is skipped and the feature is absent, exactly as FeatureOCIRegister is.
+	resources     resource.Reader
+	resourceState resource.StateStore
+	// resourceMemLimit is the --memory ceiling in bytes from [oci], stamped
+	// onto each measured sample because the ceiling is the operator's config,
+	// not something re-read from the runtime (design/adr/0072 §2). 0 when it
+	// could not be parsed, which leaves MemLimitBytes unset.
+	resourceMemLimit uint64
 
 	// The interceptor's loopback channel (design/adr/0070), both nil when no
 	// [hold] intercept_socket is configured: interceptSrv answers inspect and
@@ -538,6 +555,23 @@ func buildServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (
 	}
 	stack.gateway = gw
 	stack.closers = append(stack.closers, func() { _ = gw.Close() })
+
+	// Per-backend resource accounting (design/adr/0072). Wired only where the
+	// oci transport can actually run -- podman on PATH -- the same gate as
+	// FeatureOCIRegister (design/adr/0059 §3): on the published image (no
+	// podman) both ports stay nil, the round skips the measure step, and the
+	// management backend advertises no resource feature. The state store is
+	// the same database the management backend reads from. The memory ceiling
+	// is the operator's [oci] value, read once here and stamped onto each
+	// sample, because the reader deliberately does not re-read it from the
+	// runtime.
+	if podmanOnPath(exec.LookPath) == nil {
+		stack.resourceState = resourcesqlite.New(db)
+		stack.resources = resourcepodman.New("")
+		if limit, ok := ociLimits(cfg.OCI).MemoryBytes(); ok {
+			stack.resourceMemLimit = limit
+		}
+	}
 
 	// The interceptor's loopback channel (design/adr/0070): opened only when
 	// the operator configured a socket path, and bound here so a bad path is
@@ -1001,6 +1035,13 @@ func (s *serveStack) round(ctx context.Context, logger *slog.Logger) (next time.
 	expireCtx, expireCancel := context.WithTimeout(ctx, refreshTimeout)
 	s.expireBlocks(expireCtx, logger)
 	expireCancel()
+
+	// Per-backend resource accounting (design/adr/0072), after the fleet and
+	// its health are settled and before the heartbeat, so the sample is of the
+	// fleet this round just reconciled. Local, bounded and never fatal: a
+	// reader that cannot answer logs and leaves the last sample standing.
+	// Skipped entirely where there is no podman (both ports nil).
+	s.measureResources(ctx, logger)
 
 	s.heartbeat(ctx, logger)
 

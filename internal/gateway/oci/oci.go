@@ -130,6 +130,7 @@ import (
 	"time"
 
 	"github.com/bunnyiesart/Gatte/internal/gateway"
+	"github.com/bunnyiesart/Gatte/internal/resource"
 )
 
 // TransportOCI is the only value of [gateway.UpstreamSpec.Transport] this
@@ -414,6 +415,7 @@ func (d *Dialer) Dial(ctx context.Context, spec gateway.UpstreamSpec, env map[st
 		Upstream:      inner,
 		name:          spec.Name,
 		containerName: p.ContainerName,
+		image:         spec.Image,
 		sweep:         d.sweep,
 	}, nil
 }
@@ -527,6 +529,10 @@ type upstream struct {
 
 	name          string
 	containerName string
+	// image is the digest-pinned reference this container runs, kept for the
+	// resource measurement (design/adr/0072): a content address, never a
+	// secret (design/adr/0028 §C). It appears in no error and no log line.
+	image string
 	// sweep removes the container. It is a function rather than a
 	// reference to the Dialer so that this type cannot reach anything else
 	// of the dialer's.
@@ -537,6 +543,15 @@ type upstream struct {
 }
 
 var _ gateway.Upstream = (*upstream)(nil)
+
+// ResourceTarget is the one managed container this connection is, for the
+// serve process's per-round resource measurement (design/adr/0072 §2). Only
+// the oci upstream implements it, so Gateway.ResourceTargets collects the
+// containerised backends and leaves stdio/http/remote out. Name and image
+// are addresses, not credentials.
+func (u *upstream) ResourceTarget() (resource.Target, bool) {
+	return resource.Target{Backend: u.name, ContainerName: u.containerName, Image: u.image}, true
+}
 
 // Close shuts the session down and then removes the container.
 //

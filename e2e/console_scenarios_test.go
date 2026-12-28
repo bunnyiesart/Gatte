@@ -41,7 +41,7 @@ func TestConsole_DefaultWalkthrough(t *testing.T) {
 	mustContain(t, "holds after approve", after, "casemgmt.close_case")
 
 	// 4. Users tab: people and roles render.
-	users := clickNav(t, ctx, "Users")
+	users := clickNav(t, ctx, "Users & Access")
 	mustContain(t, "users", users, "ana.lima", "tier1-analyst")
 
 	// 5. Help, from the header button.

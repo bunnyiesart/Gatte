@@ -247,6 +247,15 @@ func ValidateLimits(l Limits) error {
 	return nil
 }
 
+// MemoryBytes is the --memory ceiling in bytes, after defaults are filled,
+// or ok false when it is not a value this adapter would run (ValidateLimits
+// refuses that case earlier). The serve process reads it to label a
+// backend's memory use against its ceiling (design/adr/0072 §2); the ceiling
+// is the operator's [oci] value, not something re-read from the runtime.
+func (l Limits) MemoryBytes() (uint64, bool) {
+	return memoryBytes(l.withDefaults().Memory)
+}
+
 // memoryBytes parses podmanSize into bytes.
 func memoryBytes(size string) (uint64, bool) {
 	m := podmanSize.FindStringSubmatch(size)

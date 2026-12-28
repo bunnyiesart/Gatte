@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Gatte management API
-  version: 1.12.0
+  version: 1.13.0
   summary: The backend every Gatte front talks to (design/adr/0040).
   description: |
     Served by `mcp-gateway admin` over UNIX sockets only. There is no TCP
@@ -958,6 +958,9 @@ components:
         health:
           description: Present with feature `backend_health`. `name` repeats this entry's name.
           $ref: '#/components/schemas/BackendHealth'
+        resources:
+          description: Present with feature `backend_resources` (1.13.0). The last resource sample, or the transport-derived "not Gatte-run" placeholder.
+          $ref: '#/components/schemas/ResourceUsage'
     BackendState:
       type: string
       x-gatte-open-enum: true
@@ -1028,6 +1031,62 @@ components:
         boot: {type: string, format: date-time}
         last_round_at: {type: string, format: date-time}
         round_interval_seconds: {type: integer, minimum: 1}
+    ResourceUsage:
+      type: object
+      description: |
+        The last resource sample of one backend (design/adr/0072), present on
+        `Upstream` and `UpstreamDetail` with feature `backend_resources`.
+
+        `managed` is a fact about the TRANSPORT, not a measurement: `false`
+        means the Gatte does not run this backend as a container (a `remote`
+        MCP by URL, an `http`/REST entry), so there is nothing to measure and
+        the console shows "n/a (not Gatte-run)". `managed` true with
+        `measured` false is a container backend not up at the sample, or whose
+        runtime could not be read; `note` says which. The byte and percent
+        fields are absent (not zero) when not measured. `mem_limit_bytes` is
+        the operator's `[oci]` `--memory` ceiling, not read from the runtime.
+      required: [managed, measured]
+      properties:
+        managed:
+          type: boolean
+          description: Whether the Gatte runs this backend as a container (oci). `false` is "n/a (not Gatte-run)".
+        measured:
+          type: boolean
+          description: Whether the container was up and its runtime answered at the sample.
+        note:
+          type: string
+          description: Why not measured, in words an operator can act on. Never an upstream's text.
+        cpu_percent:
+          type: number
+          description: 'CPU share over the sample window: 100.0 is one full core. Present when measured.'
+        mem_used_bytes:
+          type: integer
+          minimum: 0
+          description: Current memory charge of the container. Present when measured.
+        mem_limit_bytes:
+          type: integer
+          minimum: 0
+          description: The `--memory` ceiling from the operator's `[oci]` section (design/adr/0034). Present when measured.
+        image_bytes:
+          type: integer
+          minimum: 0
+          description: The shared read-only image's size. Present when measured.
+        rw_bytes:
+          type: integer
+          minimum: 0
+          description: The writable layer's size. About 0 by construction this build (read-only root, one tmpfs).
+        volume_bytes:
+          type: integer
+          minimum: 0
+          description: Sum of any named volume. 0 this build (no backend mounts one).
+        disk_total_bytes:
+          type: integer
+          minimum: 0
+          description: image plus writable layer plus volume. Present when measured.
+        observed_at:
+          type: string
+          format: date-time
+          description: When the gateway took this sample.
     Health:
       type: object
       required: [serve, backends]

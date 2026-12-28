@@ -31,6 +31,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/idp"
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
 	"github.com/bunnyiesart/Gatte/internal/quota"
+	"github.com/bunnyiesart/Gatte/internal/resource"
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
 
@@ -66,6 +67,10 @@ type Deps struct {
 	// and itself (design/adr/0041 item 7). nil: the overview and the
 	// upstream list carry no health.
 	Health health.StateReader
+	// Resources is what the gateway process last wrote about each managed
+	// backend's container resource use (design/adr/0072). nil: the feature
+	// is off -- whoami omits it and the upstream list carries no resources.
+	Resources resource.StateReader
 	// ServeGrace is how long past twice its round interval serve may go
 	// without completing a round before it counts as not reporting: the
 	// reconciliation timeout, the longest a round may take.

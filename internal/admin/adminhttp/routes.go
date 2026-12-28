@@ -437,6 +437,11 @@ func whoami(s *Server, r *request) (int, any, error) {
 	if s.o.Service.InterceptEnabled() {
 		features = append(features, adminapi.FeatureIntercept)
 	}
+	// Per-backend resource accounting, only where serve writes the samples
+	// (design/adr/0072): the console draws the panel on this feature alone.
+	if s.o.Service.ResourcesEnabled() {
+		features = append(features, adminapi.FeatureBackendResources)
+	}
 	return 200, adminapi.WhoAmI{
 		APIVersions:     []string{"v1"},
 		ContractVersion: adminapi.ContractVersion,

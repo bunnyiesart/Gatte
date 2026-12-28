@@ -25,6 +25,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
 	"github.com/bunnyiesart/Gatte/internal/quota"
 	"github.com/bunnyiesart/Gatte/internal/registry"
+	"github.com/bunnyiesart/Gatte/internal/resource"
 	"github.com/bunnyiesart/Gatte/internal/signer"
 	"github.com/bunnyiesart/Gatte/internal/vault"
 	"github.com/bunnyiesart/Gatte/internal/visible"
@@ -3751,6 +3752,38 @@ func (g *Gateway) tableSnapshot() (map[string]Upstream, map[string]routedTool) {
 		routes[name] = rt
 	}
 	return conns, routes
+}
+
+// resourceTargeter is implemented by a live upstream that runs as a managed
+// container the serve process can measure (internal/gateway/oci). stdio, http
+// and remote upstreams do not implement it, so ResourceTargets leaves them
+// out -- the "n/a (not Gatte-run)" case is decided from the transport by the
+// management backend, never from a missing measurement (design/adr/0072 §2).
+type resourceTargeter interface {
+	ResourceTarget() (resource.Target, bool)
+}
+
+// ResourceTargets is a snapshot of the live managed containers to measure
+// this round (design/adr/0072 §2). It type-asserts each live connection to
+// resourceTargeter under the table lock and collects the ones that implement
+// it -- the oci backends -- so the serve process knows the container name of
+// each, which exists only in this process's memory. An empty result is the
+// ordinary state of a fleet with no oci backend up.
+func (g *Gateway) ResourceTargets() []resource.Target {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	var out []resource.Target
+	for _, up := range g.conns {
+		rt, ok := up.(resourceTargeter)
+		if !ok {
+			continue
+		}
+		if t, want := rt.ResourceTarget(); want {
+			out = append(out, t)
+		}
+	}
+	slices.SortFunc(out, func(a, b resource.Target) int { return strings.Compare(a.Backend, b.Backend) })
+	return out
 }
 
 // Status is what this gateway can say about itself right now, for the

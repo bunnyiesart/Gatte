@@ -21,6 +21,7 @@ func (s *Server) seed() {
 		adminapi.FeatureBlockUntil, adminapi.FeatureAccountDelete, adminapi.FeatureOffboard,
 		adminapi.FeatureConsoleManages, adminapi.FeatureOCIRegister,
 		adminapi.FeatureHolds, adminapi.FeatureCatalogImport,
+		adminapi.FeatureBackendResources,
 	}
 	// FeatureIntercept is deliberately NOT in the default seed: the Holds page
 	// is the hash-only queue (channel off) by default, the state the committed
@@ -62,6 +63,35 @@ func (s *Server) seedToolsAndUpstreams() {
 	s.upstreams[0].EnvVarNames = []string{"SIEM_TOKEN"}
 	s.upstreams[1].EnvVarNames = []string{"SIEM_TOKEN"}
 	s.upstreams[3].EnvVarNames = []string{"THREATINTEL_API_KEY", "VIRUSTOTAL_KEY", "SHODAN_KEY"}
+
+	// Per-backend resource accounting (design/adr/0072), so the resource panel
+	// renders each of its states without podman: casemgmt is an oci container with
+	// a measured sample; docsearch is a remote MCP that has no container to measure
+	// ("n/a (not Gatte-run)"); threatintel is an oci container that was not up at
+	// the last round ("Not running"). The numbers are the last sample the serve
+	// process wrote. Binary units: 512 MiB reads the same as a "512m" --memory.
+	const mib = 1 << 20
+	s.upstreams[0].Transport = "oci"
+	s.upstreams[0].Image = "ghcr.io/soc/casemgmt@sha256:" + "c0ffee"
+	s.upstreams[0].Resources = &adminapi.ResourceUsage{
+		Managed: true, Measured: true,
+		CPUPercent:     ptr(12.4),
+		MemUsedBytes:   ptr(uint64(180 * mib)),
+		MemLimitBytes:  ptr(uint64(512 * mib)),
+		ImageBytes:     ptr(uint64(228 * mib)),
+		RWBytes:        ptr(uint64(0)),
+		DiskTotalBytes: ptr(uint64(228 * mib)),
+		ObservedAt:     ptr(base.Add(-90 * time.Second)),
+	}
+	s.upstreams[2].Transport = "remote"
+	s.upstreams[2].URL = "https://mcp.docsearch.example/mcp"
+	s.upstreams[2].Resources = &adminapi.ResourceUsage{Managed: false}
+	s.upstreams[3].Transport = "oci"
+	s.upstreams[3].Image = "ghcr.io/soc/threatintel@sha256:" + "deadbeef"
+	s.upstreams[3].Resources = &adminapi.ResourceUsage{
+		Managed: true, Measured: false,
+		Note: "Not running: no container was up at the last round, so there is nothing to measure.",
+	}
 
 	add := func(server, tool, status, class string, usable bool) {
 		fp := "sha256:" + server + "-" + tool
@@ -211,6 +241,10 @@ func (s *Server) seedQuota() {
 		Used: 142, Limit: &limit, Remaining: &remaining,
 	}}
 }
+
+// ptr returns a pointer to v, for the optional numeric fields of ResourceUsage
+// (a nil pointer is "not measured", distinct from a zero value).
+func ptr[T any](v T) *T { return &v }
 
 // textDef builds a tool definition with a name, a description and a short
 // canonical review body.

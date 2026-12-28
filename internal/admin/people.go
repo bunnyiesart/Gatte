@@ -168,5 +168,20 @@ func (s *Service) Upstreams(ctx context.Context) (adminapi.UpstreamList, error) 
 			}
 		}
 	}
+	// Per-backend resource accounting (design/adr/0072), attached the same way
+	// health is above: the transport decides "managed", the sample the rest.
+	if s.d.Resources != nil {
+		names := make([]string, len(ups))
+		for i, u := range ups {
+			names[i] = u.Name
+		}
+		if by, _, err := s.resources(ctx, names); err != nil {
+			s.d.Log.Warn("admin: backend resources not read", "detail", err.Error())
+		} else {
+			for i := range ups {
+				attachResources(&ups[i], by)
+			}
+		}
+	}
 	return adminapi.UpstreamList{Upstreams: ups}, nil
 }

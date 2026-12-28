@@ -1,0 +1,42 @@
+{{/*
+  The Resource usage panel on the server-detail page. A fragment, embedded by the
+  container (server.html) through the DetailPanel registry, so it is read-only and
+  needs no Base or CSRF: it draws no form. It shows what Gatte's resource reader
+  measured for THIS backend's container -- CPU and memory against the limits Gatte
+  runs it under, and disk on the host. A backend Gatte does not run as a container
+  (a Remote MCP or REST API dialed by URL) has no container, so it reports n/a.
+  Design: design/adr/0072. Units are binary (MiB, GiB), so the memory limit reads
+  the same here as the --memory value Gatte runs the container with.
+*/}}
+<section>
+  <h2>Resource usage</h2>
+  <p class="caption">What this backend's container is using on the host, measured against the limits Gatte runs it under. Only backends Gatte runs as a container report usage.</p>
+  {{if not .Managed}}
+  <div class="group empty-state"><p><b>n/a (not Gatte-run).</b> This backend is {{.DialedAs}}, not a container Gatte runs, so it has no CPU, memory or disk for Gatte to account for.</p></div>
+  {{else if .ReadErr}}
+  <div class="notice danger" role="alert">{{template "warn"}}<p>Resource usage could not be read: {{vis .ReadErr}}</p></div>
+  {{else if not .Running}}
+  {{$label := "Not running"}}{{if .StateNote}}{{$label = "Not reported"}}{{end}}
+  <div class="group">
+    <dl class="facts pad">
+      <div><dt>CPU</dt><dd><span class="muted">{{$label}}</span></dd></div>
+      <div><dt>Memory</dt><dd><span class="muted">{{$label}}</span></dd></div>
+      <div><dt>Disk</dt><dd>{{.Disk.Total}} <span class="muted">— image {{.Disk.Image}}{{range .Disk.Volumes}}, volume {{vis .Name}} {{.Size}}{{end}}</span></dd></div>
+    </dl>
+  </div>
+  {{if .StateNote}}
+  <p class="caption">{{vis .StateNote}} Its last image and any named volume stay on disk; CPU and memory are withheld until a current sample is read.</p>
+  {{else}}
+  <p class="caption">This backend is not connected, so there is no running container to measure. Its image and any named volume stay on disk. Reconnect it from the Actions above to see live CPU and memory.</p>
+  {{end}}
+  {{else}}
+  <div class="group">
+    <dl class="facts pad">
+      <div><dt>CPU</dt><dd>{{.CPU.Cores}} cores <span class="muted">({{.CPU.Percent}} of one core)</span></dd></div>
+      <div><dt>Memory</dt><dd>{{.Mem.Used}} / {{.Mem.Limit}} {{if .Mem.AtLimit}}<span class="badge danger">{{template "warn"}}At limit</span>{{else}}<span class="muted">({{.Mem.Percent}} of limit)</span>{{end}}</dd></div>
+      <div><dt>Disk</dt><dd>{{.Disk.Total}} <span class="muted">— image {{.Disk.Image}}, writable layer {{.Disk.Writable}}{{range .Disk.Volumes}}, volume {{vis .Name}} {{.Size}}{{end}}</span></dd></div>
+    </dl>
+  </div>
+  <p class="caption">Last measured {{since .At}} ago on the host — a snapshot, not a live chart. The image is shared by every container built from it; the writable layer and any volume are this backend's. Memory is shown against this backend's limit; at the limit the container is stopped by the host.</p>
+  {{end}}
+</section>

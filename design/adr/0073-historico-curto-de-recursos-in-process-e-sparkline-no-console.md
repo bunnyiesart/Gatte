@@ -10,7 +10,7 @@ A `0072` entregou "quanto cada backend está comendo **agora**": uma barra `<met
 
 A `0072` previu essa pergunta e a empurrou para o SIEM: o heartbeat shippa a amostra, e quem quiser série temporal a monta lá. Isso continua **certo para retenção e correlação de longo prazo**. Mas é a ferramenta errada para o gesto imediato — o operador não vai ao Grafana do SIEM para responder "pico ou platô?" sobre um container; ele quer a resposta **na mesma página** onde já está, do lado da barra. Fazer o console consultar o SIEM reintroduziria exatamente o que a `0021`/`0072` rejeitaram: um cliente de rede no backend de gestão, e uma dependência operacional externa para desenhar uma caixinha.
 
-A saída é guardar **o mínimo** para desenhar essa caixinha — não uma série de verdade, uma **miniatura**: algumas dezenas de pontos, janela de horas, não dias. O mesmo molde da `0072` (serve observa e persiste; gestão lê) já serve; muda só que a escrita vira um *append* podado em vez de um *replace* de uma linha.
+A saída é guardar **o mínimo** para desenhar essa caixinha — não uma série de verdade, uma **miniatura**: no máximo alguns milhares de pontos por backend, janela de horas a poucos dias (até 7d, ver §2), nunca a retenção longa do SIEM. O mesmo molde da `0072` (serve observa e persiste; gestão lê) já serve; muda só que a escrita vira um *append* podado em vez de um *replace* de uma linha.
 
 Três fatos do código — e da `0072` — moldam a solução, nenhum negociável:
 
@@ -69,7 +69,7 @@ O pior caso do arquivo é então `N_backends × N_amostras` — limitado por con
 Quando um backend é removido, o `Forget` (ou equivalente de limpeza por backend) passa a apagar suas linhas de `backend_resource_samples`, além da linha de `backend_resources`. Um backend que saiu não deixa série órfã crescendo.
 
 ## Não cobre, e não se afirma coberto
-- **Série temporal de verdade, retenção longa, correlação.** Segue no **SIEM**, a partir do heartbeat (`0072`). Esta janela é uma **miniatura** para desenhar uma caixinha — horas, não meses — e é deliberadamente descartável: perder `backend_resource_samples` não perde nada que o SIEM não tenha.
+- **Série temporal de verdade, retenção longa, correlação.** Segue no **SIEM**, a partir do heartbeat (`0072`). Esta janela é uma **miniatura** para desenhar uma caixinha — horas a poucos dias, não meses — e é deliberadamente descartável: perder `backend_resource_samples` não perde nada que o SIEM não tenha.
 - **Latência por chamada, p95/p99.** Continua em aberto (`0021`/`0072`): mede recurso de container, não tempo de resposta.
 - **Agregação entre backends / visão de frota.** Uma sparkline por backend, na página do backend. Somatório da VM inteira não é esta decisão.
 - **Ações de container (stop/start/restart).** O painel "estilo VPS" tem um eixo de **controle** além do de **observação**; o controle é decisão à parte (**Fase 3**), com sua própria intenção persistida e sua própria tier de autorização, e será registrado quando for feito. Esta ADR é só observação.

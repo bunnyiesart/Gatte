@@ -19,12 +19,16 @@
   {{if .Servers}}
   <div class="group">
     <table class="list">
-      <thead><tr><th>MCP server / API</th>{{if .Health}}<th>State</th>{{end}}<th>Kind</th><th>Credentials</th><th>Configuration</th></tr></thead>
+      <thead><tr><th>MCP server / API</th>{{if .Health}}<th>State</th>{{end}}{{if .Resources}}<th>Resource usage</th>{{end}}<th>Kind</th><th>Credentials</th><th>Configuration</th></tr></thead>
       <tbody>
       {{range .Servers}}
         <tr>
           <td class="t-title" data-label="MCP server / API"><a class="cell-link" href="{{$base}}/servers/{{.Name}}"><b>{{vis .Name}}</b></a>{{with index $.Data.Changed .Name}}<span class="cell-sub"><span class="badge danger">{{template "warn"}}{{if eq . 1}}Tool changed{{else}}{{.}} tools changed{{end}}</span></span>{{end}}</td>
           {{if $.Data.Health}}<td class="t-badge" data-label="State">{{with .Health}}<span class="badge {{if eq .State "up"}}ok{{else if or (eq .State "reconnecting") (eq .State "down")}}danger{{end}}">{{state .State}}</span>{{if .Since}}<span class="cell-sub">since {{since .Since}}</span>{{end}}{{if .Cause}}<span class="cell-sub mono">{{vis .Cause}}</span>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>{{end}}
+          {{if $.Data.Resources}}<td class="t-usage" data-label="Resource usage">{{with index $.Data.Usage .Name}}{{if not .Managed}}<span class="muted">n/a</span>{{else if not .Running}}<span class="muted">Not running</span>{{else}}<div class="usage-cell">
+            <span class="usage-row"><span class="usage-k">CPU</span>{{if .CPU.HasMeter}}<meter class="gauge" min="0" max="100" value="{{.CPU.MeterValue}}" aria-label="CPU {{.CPU.Percent}} of one core"></meter>{{end}}<span class="usage-v">{{.CPU.Percent}}</span></span>
+            <span class="usage-row"><span class="usage-k">Mem</span>{{if .Mem.HasMeter}}<meter class="gauge {{if .Mem.AtLimit}}danger{{else}}ok{{end}}" min="0" max="{{.Mem.MeterMax}}" value="{{.Mem.MeterValue}}" low="{{.Mem.MeterLow}}" high="{{.Mem.MeterHigh}}" optimum="0" aria-label="Memory {{.Mem.Used}} of {{.Mem.Limit}}"></meter>{{end}}<span class="usage-v">{{.Mem.Used}} / {{.Mem.Limit}}</span></span>
+          </div>{{end}}{{else}}<span class="muted">-</span>{{end}}</td>{{end}}
           <td class="muted t-sub" data-label="Kind">{{if eq .Transport "oci"}}Container{{else if eq .Transport "http"}}REST API{{else if eq .Transport "remote"}}Remote MCP{{else}}Process{{end}}{{if managed .Transport}}<span class="cell-sub muted">Gatte-managed</span>{{else}}<span class="cell-sub muted">dialed</span>{{end}}{{if .URL}}<span class="mono wrap cell-sub">{{vis .URL}}</span>{{end}}</td>
           <td class="mono t-hide" data-label="Credentials">{{range $i, $n := .EnvVarNames}}{{if $i}}, {{end}}{{vis $n}}{{else}}<span class="muted">None</span>{{end}}</td>
           <td class="t-sub2" data-label="Configuration">{{template "approval" .Signature}}</td>

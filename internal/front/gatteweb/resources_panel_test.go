@@ -98,6 +98,37 @@ func TestResourcesPanel_RendersEachState(t *testing.T) {
 	}
 }
 
+// TestResourcesPanel_DrawsSparkline: a measured backend with seeded history
+// draws CPU, memory and network sparklines as inline SVG, computed server-side,
+// with no inline style attribute (the CSP forbids it) and no script.
+func TestResourcesPanel_DrawsSparkline(t *testing.T) {
+	f, c := testFrontOn(t)
+	ctx := context.Background()
+	r := httptest.NewRequest("GET", "/servers/casemgmt", nil)
+
+	d, err := c.Operator.GetUpstream(ctx, "casemgmt")
+	if err != nil {
+		t.Fatalf("get casemgmt: %v", err)
+	}
+	html := renderResources(t, f, r, d)
+
+	for _, want := range []string{
+		`<svg class="spark"`, `<polyline class="spark-line spark-cpu"`,
+		`spark-mem`, `spark-net`, `points="`, `viewBox="0 0 168 32"`,
+		"Rx ", "Tx ", // the network summary line, so the trend is never color-only
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("sparkline panel is missing %q\n%s", want, html)
+		}
+	}
+	if strings.Contains(html, "style=") {
+		t.Errorf("sparkline emitted an inline style attribute (CSP forbids it):\n%s", html)
+	}
+	if strings.Contains(html, "<script") || strings.Contains(html, "onload") {
+		t.Errorf("sparkline emitted script:\n%s", html)
+	}
+}
+
 func renderResources(t *testing.T, f *Front, r *http.Request, d adminapi.UpstreamDetail) string {
 	t.Helper()
 	h, err := f.resourcesPanel(r, d)

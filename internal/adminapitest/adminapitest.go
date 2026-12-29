@@ -67,6 +67,7 @@ type Server struct {
 	blocks      []adminapi.Block
 	audit       []adminapi.AuditRecord
 	upstreams   []*adminapi.UpstreamDetail
+	resHistory  map[string][]adminapi.ResourceHistoryPoint // keyed by backend (design/adr/0073)
 	secrets     map[string]*adminapi.Secret
 	secretOrder []string
 	roles       adminapi.RolesText

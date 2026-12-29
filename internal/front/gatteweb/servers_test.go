@@ -10,6 +10,35 @@ import (
 	"github.com/bunnyiesart/Gatte/pkg/frontkit"
 )
 
+// TestServersList_ShowsResourceUsagePerRow: with FeatureBackendResources on, the
+// servers list carries a Resource usage column so the fleet's CPU and memory read
+// at a glance without opening each backend (design/adr/0072). The measured oci
+// backend shows value-driven gauges; a remote backend reads n/a; no inline style
+// (the CSP forbids it).
+func TestServersList_ShowsResourceUsagePerRow(t *testing.T) {
+	f, _ := testFrontOn(t)
+	w := httptest.NewRecorder()
+	f.routes().ServeHTTP(w, httptest.NewRequest("GET", "/servers", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /servers: %d\n%s", w.Code, w.Body)
+	}
+	s := w.Body.String()
+	for _, want := range []string{
+		"<th>Resource usage</th>",
+		`<td class="t-usage"`,
+		`<meter class="gauge"`, `value="12.4"`, // casemgmt CPU
+		`class="gauge ok"`, `value="188743680"`, // casemgmt memory, 180 MiB in bytes
+		"n/a", // docsearch (remote) has no container to measure
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("servers list is missing %q\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "style=") {
+		t.Errorf("servers list emitted an inline style attribute (CSP forbids it):\n%s", s)
+	}
+}
+
 // TestServerNewPage_NoRolePrefill: the Add API form offers the grant field
 // with a placeholder, not a prefilled "analyst" value, so registering never
 // grants to a role the operator did not name (and that may not exist).

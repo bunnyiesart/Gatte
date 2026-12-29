@@ -219,6 +219,14 @@ meter.gauge.danger::-webkit-meter-suboptimum-value,
 meter.gauge.danger::-webkit-meter-even-less-good-value { background: var(--danger); }
 meter.gauge.danger::-moz-meter-bar { background: var(--danger); }
 
+/* Compact per-row usage on the servers list: the same gauges, shrunk to two
+   label/bar/value rows so the whole fleet's CPU and memory read at a glance. */
+.usage-cell { display: grid; gap: 3px; min-width: 150px; max-width: 220px; }
+.usage-row { display: grid; grid-template-columns: 30px 1fr max-content; align-items: center; gap: 6px; }
+.usage-k { font-size: 11px; color: var(--text-2); }
+.usage-row meter.gauge { height: 10px; }
+.usage-v { font-size: 12px; white-space: nowrap; }
+
 /* ---- resource sparklines (design/adr/0073): a small inline SVG the server
    draws from the backend's short history. Geometry is in the polyline's points
    attribute (computed in Go); the CSP forbids inline style, so stroke width and

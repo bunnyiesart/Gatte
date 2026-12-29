@@ -58,6 +58,11 @@ type serversData struct {
 	// they were approved. A pending tool is not flagged here, but a changed
 	// one is: it signals a definition swap (design/adr/0061 §3 annotation).
 	Changed map[string]int
+	// Resources is FeatureBackendResources: the list shows a compact per-backend
+	// CPU and memory gauge, so the fleet's usage reads at a glance. Usage holds
+	// that compact view per backend name (design/adr/0072).
+	Resources bool
+	Usage     map[string]resourcesCell
 }
 
 func (f *Front) serversPage(w http.ResponseWriter, r *http.Request) {
@@ -65,10 +70,11 @@ func (f *Front) serversPage(w http.ResponseWriter, r *http.Request) {
 	me, _ := f.op.WhoAmI(r.Context())
 	has := func(name string) bool { return slices.Contains(me.Features, name) }
 	d := serversData{
-		Health:  has(adminapi.FeatureBackendHealth),
-		Manages: has(adminapi.FeatureConsoleManages),
-		OCI:     has(adminapi.FeatureOCIRegister),
-		Reload:  has(adminapi.FeatureConsoleManages) && has(adminapi.FeatureServeControl),
+		Health:    has(adminapi.FeatureBackendHealth),
+		Manages:   has(adminapi.FeatureConsoleManages),
+		OCI:       has(adminapi.FeatureOCIRegister),
+		Reload:    has(adminapi.FeatureConsoleManages) && has(adminapi.FeatureServeControl),
+		Resources: has(adminapi.FeatureBackendResources),
 	}
 
 	errs := []string{}
@@ -100,6 +106,12 @@ func (f *Front) serversPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	d.Servers = list.Upstreams
+	if d.Resources {
+		d.Usage = make(map[string]resourcesCell, len(list.Upstreams))
+		for _, u := range list.Upstreams {
+			d.Usage[u.Name] = resourcesCellOf(u)
+		}
+	}
 	f.render(w, r, "servers", "MCP Servers / APIs", page{Data: d, Error: strings.Join(errs, "\n")})
 }
 

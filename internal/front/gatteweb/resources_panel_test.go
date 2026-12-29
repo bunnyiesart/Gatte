@@ -10,9 +10,10 @@ import (
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
 
-// The Resource usage panel is a server-detail panel at Order 50, after
-// Maintenance's 40 (design/adr/0072). It has no Show gate: the render func draws
-// nothing unless the backend lists FeatureBackendResources.
+// The Resource usage panel is a server-detail panel registered at Order 50
+// (design/adr/0072); the server page promotes it above Entry, see
+// TestServerPage_ResourcesIsTheOverviewAboveEntry. It has no Show gate: the
+// render func draws nothing unless the backend lists FeatureBackendResources.
 func TestResourcesPanel_RegisteredAtOrder50(t *testing.T) {
 	var p *DetailPanel
 	for _, d := range orderedDetailPanels() {
@@ -126,6 +127,36 @@ func TestResourcesPanel_DrawsSparkline(t *testing.T) {
 	}
 	if strings.Contains(html, "<script") || strings.Contains(html, "onload") {
 		t.Errorf("sparkline emitted script:\n%s", html)
+	}
+}
+
+// TestServerPage_ResourcesIsTheOverviewAboveEntry: on the backend page the
+// Resource usage panel is promoted above the Entry section, so the page opens
+// with usage first (VPS-style), rather than rendering with the other panels at
+// the bottom. This locks the server.html promotion so the panel-ID match can
+// not silently break.
+func TestServerPage_ResourcesIsTheOverviewAboveEntry(t *testing.T) {
+	f, _ := testFrontOn(t)
+	w := httptest.NewRecorder()
+	f.routes().ServeHTTP(w, httptest.NewRequest("GET", "/servers/casemgmt", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /servers/casemgmt: %d\n%s", w.Code, w.Body)
+	}
+	s := w.Body.String()
+	res := strings.Index(s, "<h2>Resource usage</h2>")
+	entry := strings.Index(s, "<h2>Entry</h2>")
+	if res < 0 {
+		t.Fatalf("the Resource usage panel is missing from the backend page:\n%s", s)
+	}
+	if entry < 0 {
+		t.Fatalf("the Entry section is missing from the backend page:\n%s", s)
+	}
+	if res > entry {
+		t.Errorf("Resource usage (at %d) renders after Entry (at %d); it must be the overview above Entry", res, entry)
+	}
+	// And it is promoted, not duplicated: the panel appears exactly once.
+	if n := strings.Count(s, "<h2>Resource usage</h2>"); n != 1 {
+		t.Errorf("Resource usage panel appears %d times, want exactly 1 (promoted, not duplicated)", n)
 	}
 }
 

@@ -7,6 +7,11 @@
   <p class="sub">{{if eq .Transport "oci"}}Container{{else if eq .Transport "http"}}REST API{{else if eq .Transport "remote"}}Remote MCP{{else}}Process{{end}} <span class="muted">{{if managed .Transport}}Gatte-managed{{else}}dialed{{end}}</span> · {{template "approval" .Signature}}{{with .Health}} · <span class="badge {{if eq .State "up"}}ok{{else if or (eq .State "reconnecting") (eq .State "down")}}danger{{end}}">{{state .State}}</span>{{end}}</p>
 </div>
 
+{{/* Resource usage is the overview: the resources panel is promoted above Entry
+     so the page opens like a VPS control panel, usage first. The other panels
+     (tools, secrets, maintenance) stay below in their Order. */}}
+{{range $d.Panels}}{{if eq .ID "resources"}}{{.HTML}}{{end}}{{end}}
+
 <section>
   <h2>Entry</h2>
   <div class="group">
@@ -73,9 +78,9 @@
 </section>
 {{end}}
 
-{{range $d.Panels}}
+{{range $d.Panels}}{{if ne .ID "resources"}}
 {{.HTML}}
-{{end}}
+{{end}}{{end}}
 
 {{else}}
 <div class="group empty-state"><p><b>No such backend.</b></p></div>

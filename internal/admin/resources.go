@@ -7,6 +7,52 @@ import (
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
 
+// UpstreamResourceHistory returns the short resource-sample history of one
+// backend for the console's sparkline (design/adr/0073 §4). window is a label
+// from the closed set adminapi.ResourceHistoryWindows; an empty label uses the
+// default. It is read-only and feature-gated: with no resource reader the
+// feature is off and the call is refused, exactly as whoami omits the feature.
+func (s *Service) UpstreamResourceHistory(ctx context.Context, name, window string) (adminapi.ResourceHistory, error) {
+	if s.d.Resources == nil {
+		return adminapi.ResourceHistory{}, adminapi.NewError(adminapi.CodeFeatureDisabled,
+			"per-backend resource accounting is not available on this gateway (no container runtime)")
+	}
+	dur, ok := adminapi.LookupResourceHistoryWindow(window)
+	if !ok {
+		return adminapi.ResourceHistory{}, adminapi.NewError(adminapi.CodeBadRequest,
+			"window must be one of 1h, 6h, 24h, 7d").With("field", "window")
+	}
+	// Capped at the retention the history keeps: a window wider than what is
+	// stored can only return what is stored.
+	if dur > resource.RetentionWindow {
+		dur = resource.RetentionWindow
+	}
+	effective := window
+	if effective == "" {
+		effective = adminapi.DefaultResourceHistoryWindow
+	}
+
+	since := s.d.Now().Add(-dur)
+	samples, err := s.d.Resources.History(ctx, name, since)
+	if err != nil {
+		return adminapi.ResourceHistory{}, s.storeErr("resource history", err)
+	}
+	out := adminapi.ResourceHistory{Backend: name, Window: effective, Points: make([]adminapi.ResourceHistoryPoint, 0, len(samples))}
+	for _, sm := range samples {
+		out.Points = append(out.Points, adminapi.ResourceHistoryPoint{
+			ObservedAt:    sm.ObservedAt.UTC(),
+			CPUPercent:    sm.CPUPercent,
+			MemUsedBytes:  sm.MemUsedBytes,
+			MemLimitBytes: sm.MemLimitBytes,
+			RxBytes:       sm.RxBytes,
+			TxBytes:       sm.TxBytes,
+			BlkReadBytes:  sm.BlkReadBytes,
+			BlkWriteBytes: sm.BlkWriteBytes,
+		})
+	}
+	return out, nil
+}
+
 // Per-backend resource accounting for the fronts (design/adr/0072). The
 // management backend is a separate process than serve and cannot see its
 // memory, so it reads the last sample serve wrote -- one row per managed

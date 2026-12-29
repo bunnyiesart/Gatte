@@ -35,6 +35,7 @@ import (
 	"github.com/bunnyiesart/Gatte/internal/quarantine"
 	quarantinesqlite "github.com/bunnyiesart/Gatte/internal/quarantine/sqlite"
 	quotasqlite "github.com/bunnyiesart/Gatte/internal/quota/sqlite"
+	resourcesqlite "github.com/bunnyiesart/Gatte/internal/resource/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/store"
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
 )
@@ -65,7 +66,7 @@ func newBackend(t *testing.T) backend {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	for _, m := range []func(*sql.DB) error{auditsqlite.Migrate, quarantinesqlite.Migrate, quotasqlite.Migrate, accesssqlite.Migrate, healthsqlite.Migrate, controlsqlite.Migrate, holdssqlite.Migrate} {
+	for _, m := range []func(*sql.DB) error{auditsqlite.Migrate, quarantinesqlite.Migrate, quotasqlite.Migrate, accesssqlite.Migrate, healthsqlite.Migrate, controlsqlite.Migrate, holdssqlite.Migrate, resourcesqlite.Migrate} {
 		if err := m(db); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +112,7 @@ func newBackend(t *testing.T) backend {
 			return []adminapi.Upstream{{Name: "casemgmt"}}, nil
 		},
 		Config: func() (*config.Config, error) { return cfg, nil },
-		Tools:  tools, Blocks: accesssqlite.New(db), Trail: trail, Quota: quotasqlite.New(db), Maintenance: healthsqlite.New(db), Health: healthsqlite.New(db),
+		Tools:  tools, Blocks: accesssqlite.New(db), Trail: trail, Quota: quotasqlite.New(db), Maintenance: healthsqlite.New(db), Health: healthsqlite.New(db), Resources: resourcesqlite.New(db),
 		Record:   func(ctx context.Context, _ *config.Config, rec audit.Record) error { return trail.Record(ctx, rec) },
 		Accounts: func(c *config.Config) (idp.Directory, error) { return autheliafile.New(c.IdP.UsersFile), nil },
 		IsBusy:   store.IsBusy,
@@ -368,6 +369,11 @@ func TestClient_CoversEveryOperationOfTheContractAgainstTheRealBackend(t *testin
 	do("getUpstream", err)
 	if err == nil && (detail.Name != "intel" || detail.Auth == nil || detail.Auth.Secret != "INTEL_KEY") {
 		t.Errorf("getUpstream = %+v", detail)
+	}
+	hist, err := op.UpstreamResourceHistory(ctx, "intel", "6h")
+	do("upstreamResourceHistory", err)
+	if err == nil && hist.Window != "6h" {
+		t.Errorf("upstreamResourceHistory window = %q, want 6h", hist.Window)
 	}
 	signed, err := acc.SignUpstream(ctx, "intel")
 	do("signUpstream", err)

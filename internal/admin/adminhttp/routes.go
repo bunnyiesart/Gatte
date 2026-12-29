@@ -282,6 +282,10 @@ var table = []route{
 		v, err := s.o.Service.GetUpstream(r.Context(), r.PathValue("name"))
 		return 200, v, err
 	}},
+	{Route{"GET", "/v1/upstreams/{name}/resources/history", "upstreamResourceHistory", opSock}, func(s *Server, r *request) (int, any, error) {
+		v, err := s.o.Service.UpstreamResourceHistory(r.Context(), r.PathValue("name"), r.URL.Query().Get("window"))
+		return 200, v, err
+	}},
 	{Route{"POST", "/v1/upstreams", "registerUpstream", opSock}, func(s *Server, r *request) (int, any, error) {
 		var req adminapi.RegisterUpstreamRequest
 		if err := r.decode(&req); err != nil {

@@ -89,7 +89,7 @@ func (r *Reader) Measure(ctx context.Context, targets []resource.Target) ([]reso
 	reached := 0
 	for _, t := range targets {
 		u := resource.Usage{Backend: t.Backend, ObservedAt: r.now().UTC()}
-		cpu, mem, ok, err := r.stats(ctx, t.ContainerName)
+		st, err := r.stats(ctx, t.ContainerName)
 		if err != nil {
 			// The runtime itself did not answer for this container (it is not
 			// running, or podman could not be asked). A placeholder row, not a
@@ -100,7 +100,7 @@ func (r *Reader) Measure(ctx context.Context, targets []resource.Target) ([]reso
 			continue
 		}
 		reached++
-		if !ok {
+		if !st.ok {
 			// podman answered, but its output did not parse into the two
 			// numbers we need. Not a crash and not a measurement: a placeholder
 			// that says so, so a format change degrades to "not measured"
@@ -111,8 +111,13 @@ func (r *Reader) Measure(ctx context.Context, targets []resource.Target) ([]reso
 			continue
 		}
 		u.Measured = true
-		u.CPUPercent = cpu
-		u.MemUsedBytes = mem
+		u.CPUPercent = st.cpu
+		u.MemUsedBytes = st.memUsed
+		// Network and block-IO are best-effort (design/adr/0073 §3): absent on
+		// many rootless setups, in which case they stay zero and do NOT unset
+		// Measured -- CPU and memory already stand. They are cumulative counters.
+		u.RxBytes, u.TxBytes = st.rx, st.tx
+		u.BlkReadBytes, u.BlkWriteBytes = st.blkRead, st.blkWrite
 		// MemLimitBytes is NOT read from the runtime: the serve layer fills it
 		// from [oci] config, the authoritative ceiling (design/adr/0072 §2).
 		// RWBytes and VolumeBytes are 0 by construction (--read-only, --tmpfs
@@ -140,21 +145,32 @@ func (r *Reader) env() []string {
 	return out
 }
 
+// sample is one parsed `podman stats` line: CPU and memory (required for ok),
+// and the best-effort cumulative network and block-IO counters.
+type sample struct {
+	cpu      float64
+	memUsed  uint64
+	rx       uint64
+	tx       uint64
+	blkRead  uint64
+	blkWrite uint64
+	ok       bool
+}
+
 // stats runs `podman stats --no-stream --format json <name>` and returns the
-// container's CPU share and memory use. err is the runtime not answering (the
-// container is not running, or podman could not be asked); ok reports whether
-// the output parsed when there was no error.
-func (r *Reader) stats(ctx context.Context, containerName string) (cpu float64, memUsed uint64, ok bool, err error) {
+// container's CPU, memory and best-effort network and block-IO. err is the
+// runtime not answering (the container is not running, or podman could not be
+// asked); sample.ok reports whether the output parsed when there was no error.
+func (r *Reader) stats(ctx context.Context, containerName string) (sample, error) {
 	cctx, cancel := context.WithTimeout(ctx, statsGrace)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, r.podman, "stats", "--no-stream", "--format", "json", containerName)
 	cmd.Env = r.env()
 	data, err := cmd.Output()
 	if err != nil {
-		return 0, 0, false, err
+		return sample{}, err
 	}
-	cpu, memUsed, ok = parseStats(data)
-	return cpu, memUsed, ok, nil
+	return parseStats(data), nil
 }
 
 // imageSize returns the image's local size in bytes, cached by its
@@ -213,23 +229,66 @@ type statLine struct {
 	Name     string    `json:"Name"`
 	CPU      flexFloat `json:"CPU"`
 	MemUsage flexBytes `json:"MemUsage"`
+	// NetIO and BlockIO are "rx / tx" and "read / write" pairs podman prints
+	// in the same stats line (design/adr/0073 §3). Best-effort: a half podman
+	// prints as "--" (common for rootless NetIO) reads as zero, and an absent
+	// field leaves the pair unset -- neither unsets the sample's ok.
+	NetIO   flexPair `json:"NetIO"`
+	BlockIO flexPair `json:"BlockIO"`
 }
 
 // parseStats reads the first line of a `podman stats --format json` array.
-// ok is false when the array is empty or neither CPU nor memory could be
-// read. Exactly one container is asked for, so the first line is it.
-func parseStats(data []byte) (cpu float64, memUsed uint64, ok bool) {
+// sample.ok is false when the array is empty or either CPU or memory could not
+// be read. Exactly one container is asked for, so the first line is it. Network
+// and block-IO are filled when present and left zero when not; they never
+// decide ok.
+func parseStats(data []byte) sample {
 	var lines []statLine
 	if err := json.Unmarshal(data, &lines); err != nil || len(lines) == 0 {
-		return 0, 0, false
+		return sample{}
 	}
 	l := lines[0]
 	// Both must have read for the sample to be a measurement: a line with a
 	// CPU but no memory, or the reverse, is a format we do not understand.
 	if !l.CPU.ok || !l.MemUsage.ok {
-		return 0, 0, false
+		return sample{}
 	}
-	return float64(l.CPU.v), uint64(l.MemUsage.v), true
+	s := sample{cpu: float64(l.CPU.v), memUsed: uint64(l.MemUsage.v), ok: true}
+	if l.NetIO.ok {
+		s.rx, s.tx = l.NetIO.a, l.NetIO.b
+	}
+	if l.BlockIO.ok {
+		s.blkRead, s.blkWrite = l.BlockIO.a, l.BlockIO.b
+	}
+	return s
+}
+
+// flexPair accepts a podman "a / b" counter string (NetIO "1.2kB / 350B",
+// BlockIO "0B / 4.1MB"), keeping both halves in bytes. ok is true when at least
+// one half parsed, so a rootless "-- / --" leaves the pair at zero and unset.
+// Never an error: a form we do not understand leaves ok false.
+type flexPair struct {
+	a, b uint64
+	ok   bool
+}
+
+func (p *flexPair) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "null" || s == `""` {
+		return nil
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		inner := s[1 : len(s)-1]
+		i := strings.IndexByte(inner, '/')
+		if i < 0 {
+			return nil
+		}
+		av, aok := parseHumanBytes(strings.TrimSpace(inner[:i]))
+		bv, bok := parseHumanBytes(strings.TrimSpace(inner[i+1:]))
+		p.a, p.b = av, bv
+		p.ok = aok || bok
+	}
+	return nil
 }
 
 // flexFloat accepts a JSON number (12.4) or a string ("12.40%"): the CPU

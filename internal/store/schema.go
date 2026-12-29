@@ -66,7 +66,14 @@ import (
 // CREATE TABLE IF NOT EXISTS, so a version-7 file gains an empty table at the
 // next start; it carries only numbers the gateway measured about the
 // containers it runs, never any upstream output.
-const SchemaVersion = 8
+//
+// 9 (ADR-0073): the backend_resource_samples table and its (backend,
+// observed_at) index, the short per-backend history the serve process appends
+// and prunes for the console's sparkline. A new CREATE TABLE/INDEX IF NOT
+// EXISTS beside backend_resources (which is unchanged), so a version-8 file
+// gains an empty table at the next start; like backend_resources it carries
+// only measured numbers, never any upstream output.
+const SchemaVersion = 9
 
 // ErrSchemaTooNew means the file was written by a binary that knows a
 // newer schema than this one.

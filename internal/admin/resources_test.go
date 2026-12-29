@@ -20,12 +20,17 @@ import (
 // fakeResourceReader is a resource.StateReader returning a fixed sample map,
 // standing in for what serve wrote (design/adr/0072).
 type fakeResourceReader struct {
-	by  map[string]resource.Usage
-	err error
+	by      map[string]resource.Usage
+	err     error
+	history []resource.Sample
 }
 
 func (f fakeResourceReader) Usage(context.Context) (map[string]resource.Usage, error) {
 	return f.by, f.err
+}
+
+func (f fakeResourceReader) History(context.Context, string, time.Time) ([]resource.Sample, error) {
+	return f.history, f.err
 }
 
 // newResourceHarness builds a service whose registry has one oci backend with
@@ -176,5 +181,44 @@ func TestResourcesEnabled(t *testing.T) {
 	}
 	if svc.ResourcesEnabled() {
 		t.Error("ResourcesEnabled = true with no Resources wired")
+	}
+}
+
+func TestUpstreamResourceHistory(t *testing.T) {
+	samples := []resource.Sample{
+		{ObservedAt: maintNow.Add(-10 * time.Minute), CPUPercent: 5, MemUsedBytes: 100 << 20, MemLimitBytes: 512 << 20, RxBytes: 1000, TxBytes: 200},
+		{ObservedAt: maintNow.Add(-5 * time.Minute), CPUPercent: 9, MemUsedBytes: 120 << 20, MemLimitBytes: 512 << 20, RxBytes: 3000, TxBytes: 600},
+	}
+	svc := newResourceHarness(t, fakeResourceReader{history: samples})
+
+	// Default window, points mapped oldest-first with counters carried.
+	h, err := svc.UpstreamResourceHistory(context.Background(), "swiss", "")
+	if err != nil {
+		t.Fatalf("UpstreamResourceHistory: %v", err)
+	}
+	if h.Window != adminapi.DefaultResourceHistoryWindow {
+		t.Errorf("window = %q, want default %q", h.Window, adminapi.DefaultResourceHistoryWindow)
+	}
+	if len(h.Points) != 2 || h.Points[0].CPUPercent != 5 || h.Points[1].RxBytes != 3000 {
+		t.Errorf("points = %+v", h.Points)
+	}
+
+	// A window outside the closed set is refused.
+	if _, err := svc.UpstreamResourceHistory(context.Background(), "swiss", "3h"); err == nil {
+		t.Error("UpstreamResourceHistory accepted an out-of-set window")
+	}
+
+	// With no resource reader the feature is off and the call is refused.
+	cfg := &config.Config{Database: ":memory:"}
+	off, err := admin.New(admin.Deps{
+		Config: func() (*config.Config, error) { return cfg, nil },
+		Record: func(context.Context, *config.Config, audit.Record) error { return nil },
+		Log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := off.UpstreamResourceHistory(context.Background(), "swiss", "6h"); err == nil {
+		t.Error("UpstreamResourceHistory answered with no resource reader wired")
 	}
 }

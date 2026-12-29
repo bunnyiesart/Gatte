@@ -35,6 +35,21 @@
         </tr>
       {{end}}
       </tbody>
+      {{if .Resources}}{{with .Total}}{{if .N}}
+      <tfoot>
+        <tr class="totals">
+          <td class="t-title" data-label="MCP server / API"><b>Total</b><span class="cell-sub muted">{{.N}} running</span></td>
+          {{if $.Data.Health}}<td class="t-badge" data-label="State"></td>{{end}}
+          <td class="t-usage" data-label="Resource usage"><div class="usage-cell">
+            <span class="usage-row"><span class="usage-k">CPU</span><span class="usage-v">{{if .HasCPU}}{{.Cores}} cores &middot; {{.Percent}}{{else}}n/a{{end}}</span></span>
+            <span class="usage-row"><span class="usage-k">Mem</span>{{if .HasMem}}<meter class="gauge {{if .AtLimit}}danger{{else}}ok{{end}}" min="0" max="{{.MeterMax}}" value="{{.MeterValue}}" low="{{.MeterLow}}" high="{{.MeterHigh}}" optimum="0" aria-label="Total memory {{.MemUsed}} of {{.MemLimit}}"></meter><span class="usage-v">{{.MemUsed}} / {{.MemLimit}}</span>{{else}}<span class="usage-v">n/a</span>{{end}}</span>
+          </div></td>
+          <td class="muted t-sub" data-label="Kind"></td>
+          <td class="t-hide" data-label="Credentials"></td>
+          <td class="t-sub2" data-label="Configuration"></td>
+        </tr>
+      </tfoot>
+      {{end}}{{end}}{{end}}
     </table>
   </div>
   {{else if not $.Error}}

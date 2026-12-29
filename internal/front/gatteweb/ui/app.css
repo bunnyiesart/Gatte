@@ -226,6 +226,10 @@ meter.gauge.danger::-moz-meter-bar { background: var(--danger); }
 .usage-k { font-size: 11px; color: var(--text-2); }
 .usage-row meter.gauge { height: 10px; }
 .usage-v { font-size: 12px; white-space: nowrap; }
+/* Fleet total: the foot row carries the summed draw, set off from the backends
+   above with a firmer top rule and a quiet emphasis on its label. */
+.list tfoot .totals td { border-top: 2px solid var(--lo); }
+.list tfoot .totals .t-title b { font-weight: 600; }
 
 /* ---- resource sparklines (design/adr/0073): a small inline SVG the server
    draws from the backend's short history. Geometry is in the polyline's points

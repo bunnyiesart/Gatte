@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/bunnyiesart/Gatte/internal/admin"
 	"github.com/bunnyiesart/Gatte/internal/admin/adminhttp"
@@ -20,6 +21,10 @@ type emptyResourceReader struct{}
 
 func (emptyResourceReader) Usage(context.Context) (map[string]resource.Usage, error) {
 	return map[string]resource.Usage{}, nil
+}
+
+func (emptyResourceReader) History(context.Context, string, time.Time) ([]resource.Sample, error) {
+	return nil, nil
 }
 
 func whoamiFeatures(t *testing.T, res resource.StateReader) []string {

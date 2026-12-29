@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Gatte management API
-  version: 1.13.0
+  version: 1.14.0
   summary: The backend every Gatte front talks to (design/adr/0040).
   description: |
     Served by `mcp-gateway admin` over UNIX sockets only. There is no TCP
@@ -1087,6 +1087,56 @@ components:
           type: string
           format: date-time
           description: When the gateway took this sample.
+    ResourceHistory:
+      type: object
+      description: |
+        The short per-backend resource-sample history for the console's
+        sparkline (design/adr/0073). `points` are oldest first and empty when
+        nothing was measured in the window; the console then draws no
+        sparkline rather than an empty box.
+      required: [backend, window, points]
+      properties:
+        backend: {type: string}
+        window:
+          type: string
+          description: The window that was served, e.g. `6h`.
+        points:
+          type: array
+          items: {$ref: '#/components/schemas/ResourceHistoryPoint'}
+    ResourceHistoryPoint:
+      type: object
+      description: |
+        One measured sample. Network and block-IO are cumulative byte counters
+        since the container started (best-effort, absent when the runtime
+        reported none); a rate is the delta between consecutive points, and a
+        negative delta is clamped to zero on display.
+      required: [observed_at, cpu_percent, mem_used_bytes]
+      properties:
+        observed_at: {type: string, format: date-time}
+        cpu_percent:
+          type: number
+          description: 'CPU share: 100.0 is one full core.'
+        mem_used_bytes: {type: integer, minimum: 0}
+        mem_limit_bytes:
+          type: integer
+          minimum: 0
+          description: The `[oci]` `--memory` ceiling. Absent when not read.
+        rx_bytes:
+          type: integer
+          minimum: 0
+          description: Cumulative network bytes received. Absent when the runtime reported none.
+        tx_bytes:
+          type: integer
+          minimum: 0
+          description: Cumulative network bytes sent. Absent when the runtime reported none.
+        blk_read_bytes:
+          type: integer
+          minimum: 0
+          description: Cumulative block-IO bytes read. Absent when the runtime reported none.
+        blk_write_bytes:
+          type: integer
+          minimum: 0
+          description: Cumulative block-IO bytes written. Absent when the runtime reported none.
     Health:
       type: object
       required: [serve, backends]
@@ -2251,6 +2301,35 @@ paths:
               schema: {$ref: '#/components/schemas/DeregisterResult'}
         default:
           description: feature_disabled, invalid_argument (confirm), internal (a later step failed; the earlier ones took effect and repeating is safe), ...
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /v1/upstreams/{name}/resources/history:
+    get:
+      operationId: upstreamResourceHistory
+      tags: [upstreams, resources]
+      x-gatte-socket: [operator]
+      summary: The short per-backend resource-sample history for the console's sparkline (1.14.0, feature `backend_resources`). Oldest first; empty when nothing was measured in the window.
+      description: |
+        design/adr/0073. `window` is a closed set (`1h`, `6h`, `24h`, `7d`),
+        each capped at the retention the gateway keeps; an omitted `window`
+        is `6h`, a value outside the set is `bad_request`. Points carry only
+        numbers the gateway measured about the container it runs. Network and
+        block-IO are best-effort and absent when the runtime reported none.
+      parameters:
+        - {name: name, in: path, required: true, schema: {type: string}}
+        - name: window
+          in: query
+          required: false
+          schema: {type: string, enum: ['1h', '6h', '24h', '7d'], default: '6h'}
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ResourceHistory'}
+        default:
+          description: feature_disabled, bad_request (window), ...
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}

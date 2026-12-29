@@ -256,6 +256,18 @@ func (c *Client) GetUpstream(ctx context.Context, name string) (UpstreamDetail, 
 	return v, c.do(ctx, http.MethodGet, "/v1/upstreams/"+url.PathEscape(name), nil, nil, &v)
 }
 
+// UpstreamResourceHistory returns the short resource-sample history of one
+// backend for the console's sparkline (1.14.0, feature backend_resources).
+// window is a label from ResourceHistoryWindows; empty uses the default.
+func (c *Client) UpstreamResourceHistory(ctx context.Context, name, window string) (ResourceHistory, error) {
+	q := url.Values{}
+	if window != "" {
+		q.Set("window", window)
+	}
+	var v ResourceHistory
+	return v, c.do(ctx, http.MethodGet, "/v1/upstreams/"+url.PathEscape(name)+"/resources/history", q, nil, &v)
+}
+
 // RegisterUpstream registers a backend: http from its OpenAPI document
 // (1.6.0, FeatureConsoleManages), oci from its pinned image (1.7.0,
 // FeatureOCIRegister).

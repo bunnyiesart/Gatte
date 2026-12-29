@@ -8,33 +8,56 @@ func TestParseStats_NumericForm(t *testing.T) {
 	fixture := []byte(`[
 	  {"Name":"mcp-gw-casemgmt-ab","CPU":12.4,"MemUsage":188743680,"MemLimit":536870912}
 	]`)
-	cpu, mem, ok := parseStats(fixture)
-	if !ok {
+	s := parseStats(fixture)
+	if !s.ok {
 		t.Fatalf("parseStats ok=false, want true")
 	}
-	if cpu != 12.4 {
-		t.Errorf("cpu = %v, want 12.4", cpu)
+	if s.cpu != 12.4 {
+		t.Errorf("cpu = %v, want 12.4", s.cpu)
 	}
-	if mem != 188743680 {
-		t.Errorf("mem = %d, want 188743680", mem)
+	if s.memUsed != 188743680 {
+		t.Errorf("mem = %d, want 188743680", s.memUsed)
 	}
 }
 
-// TestParseStats_StringForm: the form where podman prints "12.40%" and
-// "180MiB / 512MiB" as strings.
+// TestParseStats_StringForm: the form where podman prints "12.40%",
+// "180MiB / 512MiB", and the NetIO/BlockIO pairs as strings. Both halves of
+// each pair are kept.
 func TestParseStats_StringForm(t *testing.T) {
 	fixture := []byte(`[
-	  {"Name":"mcp-gw-casemgmt-ab","CPU":"12.40%","MemUsage":"180MiB / 512MiB","MemPerc":"35.16%"}
+	  {"Name":"mcp-gw-casemgmt-ab","CPU":"12.40%","MemUsage":"180MiB / 512MiB","MemPerc":"35.16%","NetIO":"1.2kB / 350B","BlockIO":"4MB / 8MB"}
 	]`)
-	cpu, mem, ok := parseStats(fixture)
-	if !ok {
+	s := parseStats(fixture)
+	if !s.ok {
 		t.Fatalf("parseStats ok=false, want true")
 	}
-	if cpu != 12.40 {
-		t.Errorf("cpu = %v, want 12.40", cpu)
+	if s.cpu != 12.40 {
+		t.Errorf("cpu = %v, want 12.40", s.cpu)
 	}
-	if want := uint64(180 << 20); mem != want {
-		t.Errorf("mem = %d, want %d", mem, want)
+	if want := uint64(180 << 20); s.memUsed != want {
+		t.Errorf("mem = %d, want %d", s.memUsed, want)
+	}
+	if s.rx != 1200 || s.tx != 350 {
+		t.Errorf("net = %d / %d, want 1200 / 350", s.rx, s.tx)
+	}
+	if s.blkRead != 4_000_000 || s.blkWrite != 8_000_000 {
+		t.Errorf("block = %d / %d, want 4000000 / 8000000", s.blkRead, s.blkWrite)
+	}
+}
+
+// TestParseStats_NetIOAbsentIsStillMeasured: rootless podman prints "-- / --"
+// for NetIO (or omits it). CPU and memory still make the sample measured, and
+// the network counters stay zero (design/adr/0073 §3).
+func TestParseStats_NetIOAbsentIsStillMeasured(t *testing.T) {
+	fixture := []byte(`[
+	  {"Name":"mcp-gw-casemgmt-ab","CPU":"5.0%","MemUsage":"10MiB / 512MiB","NetIO":"-- / --"}
+	]`)
+	s := parseStats(fixture)
+	if !s.ok {
+		t.Fatalf("parseStats ok=false, want true for a line with CPU+mem but no net")
+	}
+	if s.rx != 0 || s.tx != 0 || s.blkRead != 0 || s.blkWrite != 0 {
+		t.Errorf("absent net/block should be zero, got rx=%d tx=%d br=%d bw=%d", s.rx, s.tx, s.blkRead, s.blkWrite)
 	}
 }
 
@@ -49,7 +72,7 @@ func TestParseStats_Defensive(t *testing.T) {
 		"null cpu":         `[{"Name":"x","CPU":null,"MemUsage":1024}]`,
 		"unparseable cpu":  `[{"Name":"x","CPU":"n/a","MemUsage":1024}]`,
 	} {
-		if _, _, ok := parseStats([]byte(in)); ok {
+		if parseStats([]byte(in)).ok {
 			t.Errorf("%s: parseStats ok=true, want false", label)
 		}
 	}

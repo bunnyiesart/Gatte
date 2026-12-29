@@ -83,6 +83,31 @@ func (s *Server) seedToolsAndUpstreams() {
 		DiskTotalBytes: ptr(uint64(228 * mib)),
 		ObservedAt:     ptr(base.Add(-90 * time.Second)),
 	}
+	// A short resource history for casemgmt, so the preview draws a sparkline
+	// beside its gauges without podman (design/adr/0073). A dozen points over the
+	// last ~hour: CPU and memory wander, and the network counters climb
+	// cumulatively so the network sparkline shows a throughput trend.
+	s.resHistory = map[string][]adminapi.ResourceHistoryPoint{}
+	{
+		cpuSeq := []float64{6.1, 7.8, 10.2, 9.4, 14.7, 22.3, 18.9, 15.1, 13.0, 12.8, 12.4}
+		memSeq := []uint64{150, 156, 162, 171, 176, 182, 190, 186, 183, 181, 180}
+		var rx, tx uint64
+		pts := make([]adminapi.ResourceHistoryPoint, 0, len(cpuSeq))
+		for i := range cpuSeq {
+			rx += uint64((i + 1) * 9 * 1024)
+			tx += uint64((i + 1) * 3 * 1024)
+			pts = append(pts, adminapi.ResourceHistoryPoint{
+				ObservedAt:    base.Add(-time.Duration(len(cpuSeq)-i) * 6 * time.Minute),
+				CPUPercent:    cpuSeq[i],
+				MemUsedBytes:  memSeq[i] * mib,
+				MemLimitBytes: 512 * mib,
+				RxBytes:       rx,
+				TxBytes:       tx,
+			})
+		}
+		s.resHistory["casemgmt"] = pts
+	}
+
 	s.upstreams[2].Transport = "remote"
 	s.upstreams[2].URL = "https://mcp.docsearch.example/mcp"
 	s.upstreams[2].Resources = &adminapi.ResourceUsage{Managed: false}

@@ -73,6 +73,16 @@ func (s *serveStack) measureResources(ctx context.Context, logger *slog.Logger) 
 	if err := s.resourceState.WriteUsage(ctx, usage); err != nil {
 		logger.Error("mcp-gateway: could not persist backend resource usage", slog.String("detail", err.Error()))
 	}
+
+	// The short history ride-along (design/adr/0073 §3): append this round's
+	// measured samples and prune in one transaction, right after the last
+	// sample is written. A separate transaction from WriteUsage so one failing
+	// never aborts the other, and non-fatal in the same way -- a history write
+	// that fails leaves the last sample and the previous history standing. It is
+	// a local write on the same maintenance tick, with no new goroutine.
+	if err := s.resourceState.AppendHistory(ctx, usage); err != nil {
+		logger.Error("mcp-gateway: could not append backend resource history", slog.String("detail", err.Error()))
+	}
 }
 
 // Operator Console -- the "resources" subcommand: the per-managed-backend

@@ -93,6 +93,20 @@ type Usage struct {
 	RWBytes     uint64
 	VolumeBytes uint64
 
+	// RxBytes/TxBytes are the container's cumulative network bytes received
+	// and sent since it started; BlkReadBytes/BlkWriteBytes its cumulative
+	// block-IO (design/adr/0073 §3), both parsed from the same podman stats
+	// output as CPU and memory. They are best-effort: rootless podman often
+	// reports none, which leaves them zero and does NOT make the sample
+	// unmeasured -- CPU and memory stand on their own. Being cumulative, a
+	// rate is the delta between two samples, and a negative delta (a counter
+	// reset on redial or a new container) clamps to zero, never a false spike.
+	// Meaningful only when Measured.
+	RxBytes       uint64
+	TxBytes       uint64
+	BlkReadBytes  uint64
+	BlkWriteBytes uint64
+
 	// ObservedAt is when the gateway took this sample.
 	ObservedAt time.Time
 }
@@ -121,12 +135,53 @@ type Reader interface {
 	Measure(ctx context.Context, targets []Target) ([]Usage, error)
 }
 
+// RetentionWindow is the oldest a history sample may be before AppendHistory
+// prunes it (design/adr/0073 §2). Seven days: long enough for the widest read
+// window the history route offers, short enough that this stays a miniature
+// for a sparkline, not the SIEM's long series.
+const RetentionWindow = 7 * 24 * time.Hour
+
+// MaxSamplesPerBackend caps how many history rows one backend keeps -- the
+// second ceiling AppendHistory enforces in the same transaction as the insert
+// (design/adr/0073 §2). It bounds the database file by construction whatever
+// the maintenance-tick rate is: at the default five-minute tick a seven-day
+// window is about 2016 samples, so this leaves roughly 50% headroom and still
+// caps a faster tick's growth hard. The file's worst case is then
+// N_backends * MaxSamplesPerBackend rows.
+const MaxSamplesPerBackend = 3000
+
+// Sample is one measured point of a backend's resource history
+// (design/adr/0073). Only measured samples become points -- a placeholder is
+// never one -- so a gap in the sparkline is the truth, not a zero. The network
+// and block-IO counts are cumulative since the container started; a reader
+// turns them into a rate by the delta between consecutive points.
+type Sample struct {
+	ObservedAt    time.Time
+	CPUPercent    float64
+	MemUsedBytes  uint64
+	MemLimitBytes uint64
+	RxBytes       uint64
+	TxBytes       uint64
+	BlkReadBytes  uint64
+	BlkWriteBytes uint64
+}
+
 // StateStore is what the serve process writes its samples through, once per
-// round. WriteUsage replaces the whole set in one transaction: a backend
-// absent from usage loses its row, exactly as a health.Snapshot's Backends
-// do, so a deregistered backend does not linger in the console.
+// round. WriteUsage replaces the whole last-sample set in one transaction: a
+// backend absent from usage loses its row, exactly as a health.Snapshot's
+// Backends do, so a deregistered backend does not linger in the console.
 type StateStore interface {
 	WriteUsage(ctx context.Context, usage []Usage) error
+
+	// AppendHistory appends this round's MEASURED samples to the short
+	// per-backend history and prunes it in the SAME transaction, by two
+	// ceilings applied together (design/adr/0073 §2): age (older than
+	// RetentionWindow) and count (more than MaxSamplesPerBackend per backend),
+	// so the file's size is bounded by construction, not by a separate job.
+	// now is taken from the samples' ObservedAt (the tick's clock), never from
+	// time.Now in a render path. A placeholder (Measured false) is not a point
+	// and is not appended. Non-fatal at the caller, exactly like WriteUsage.
+	AppendHistory(ctx context.Context, usage []Usage) error
 }
 
 // StateReader is what the management backend reads. It is another process and
@@ -136,4 +191,10 @@ type StateReader interface {
 	// by backend name. An empty, non-nil map means serve has written nothing
 	// yet, which is not an error.
 	Usage(ctx context.Context) (map[string]Usage, error)
+
+	// History returns backend's measured samples observed at or after since,
+	// oldest first, for the console's sparkline (design/adr/0073 §4). since is
+	// the window the route resolved, already capped at RetentionWindow. An
+	// empty, non-nil slice means no sample fell in the window, not an error.
+	History(ctx context.Context, backend string, since time.Time) ([]Sample, error)
 }

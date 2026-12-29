@@ -40,6 +40,24 @@ func (s *Server) getUpstream(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, d)
 }
 
+func (s *Server) upstreamResourceHistory(w http.ResponseWriter, r *http.Request) {
+	window := r.URL.Query().Get("window")
+	if _, ok := adminapi.LookupResourceHistoryWindow(window); !ok {
+		writeErr(w, adminapi.NewError(adminapi.CodeBadRequest, "window must be one of 1h, 6h, 24h, 7d").With("field", "window"))
+		return
+	}
+	if window == "" {
+		window = adminapi.DefaultResourceHistoryWindow
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	points := s.resHistory[name(r)]
+	writeJSON(w, http.StatusOK, adminapi.ResourceHistory{
+		Backend: name(r), Window: window,
+		Points: append([]adminapi.ResourceHistoryPoint(nil), points...),
+	})
+}
+
 func (s *Server) registerUpstream(w http.ResponseWriter, r *http.Request) {
 	var req adminapi.RegisterUpstreamRequest
 	if !decode(w, r, &req) {

@@ -638,6 +638,7 @@ const (
 	deregSignature  = "signature"
 	deregQuarantine = "quarantine"
 	deregHealth     = "health"
+	deregResources  = "resources"
 )
 
 // deregisterOutcome is what deregisterEntry removed, and the stage that
@@ -705,6 +706,14 @@ func deregisterEntry(e *opEnv, name string) deregisterOutcome {
 	out.forgotten = n
 	if err := e.health().Forget(e.ctx(), name); err != nil {
 		out.failed, out.err = deregHealth, err
+		return out
+	}
+	// The resource last-sample row self-clears each round (WriteUsage replaces
+	// the set), but the short history is append-only, so a deregistered backend
+	// would leave an orphan series behind. Forget drops both (design/adr/0073
+	// §5). Keyed by name like the rest, so it belongs to deregistering.
+	if err := e.resources().Forget(e.ctx(), name); err != nil {
+		out.failed, out.err = deregResources, err
 	}
 	return out
 }
@@ -767,6 +776,11 @@ func runUpstreamDeregister(e *opEnv, name string) int {
 
 	if out.failed == deregHealth {
 		fmt.Fprintf(e.stderr, "\nWARNING: the maintenance and health state under %q was NOT removed: %v\nClear it before reusing %q: a backend registered under the name would inherit it.\n", name, out.err, name)
+		return exitProblem
+	}
+
+	if out.failed == deregResources {
+		fmt.Fprintf(e.stderr, "\nWARNING: the resource history under %q was NOT removed: %v\nClear it before reusing %q: a backend registered under the name would inherit\nits old resource samples.\n", name, out.err, name)
 		return exitProblem
 	}
 

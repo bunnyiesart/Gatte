@@ -21,6 +21,7 @@ import (
 	quotasqlite "github.com/bunnyiesart/Gatte/internal/quota/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/registry"
 	registrysqlite "github.com/bunnyiesart/Gatte/internal/registry/sqlite"
+	resourcesqlite "github.com/bunnyiesart/Gatte/internal/resource/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/signer"
 	signersqlite "github.com/bunnyiesart/Gatte/internal/signer/sqlite"
 	"github.com/bunnyiesart/Gatte/internal/store"
@@ -69,6 +70,7 @@ func newOpTestEnv(t *testing.T) opTestEnv {
 		"quota counters":    quotasqlite.Migrate,
 		"blocked subjects":  accesssqlite.Migrate,
 		"backend health":    healthsqlite.Migrate,
+		"backend resources": resourcesqlite.Migrate,
 	} {
 		if err := migrate(db); err != nil {
 			t.Fatalf("migrate %s: %v", name, err)

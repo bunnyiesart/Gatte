@@ -35,14 +35,22 @@
       <div><dt>CPU</dt><dd>
         {{if .CPU.HasMeter}}<meter class="gauge" min="0" max="100" value="{{.CPU.MeterValue}}" aria-label="CPU {{.CPU.Percent}} of one core"></meter>{{end}}
         <span class="gauge-val">{{.CPU.Cores}} cores <span class="muted">({{.CPU.Percent}} of one core)</span></span>
+        {{if .CPU.Spark}}{{.CPU.Spark}}{{end}}
       </dd></div>
       <div><dt>Memory</dt><dd>
         {{if .Mem.HasMeter}}<meter class="gauge {{if .Mem.AtLimit}}danger{{else}}ok{{end}}" min="0" max="{{.Mem.MeterMax}}" value="{{.Mem.MeterValue}}" low="{{.Mem.MeterLow}}" high="{{.Mem.MeterHigh}}" optimum="0" aria-label="Memory {{.Mem.Used}} of {{.Mem.Limit}}"></meter>{{end}}
         <span class="gauge-val">{{.Mem.Used}} / {{.Mem.Limit}} {{if .Mem.AtLimit}}<span class="badge danger">{{template "warn"}}At limit</span>{{else}}<span class="muted">({{.Mem.Percent}} of limit)</span>{{end}}</span>
+        {{if .Mem.Spark}}{{.Mem.Spark}}{{end}}
       </dd></div>
+      {{if .Net.Has}}
+      <div><dt>Network</dt><dd>
+        {{.Net.Spark}}
+        <span class="gauge-val muted">{{.Net.Summary}}</span>
+      </dd></div>
+      {{end}}
       <div><dt>Disk</dt><dd>{{.Disk.Total}} <span class="muted">— image {{.Disk.Image}}, writable layer {{.Disk.Writable}}{{range .Disk.Volumes}}, volume {{vis .Name}} {{.Size}}{{end}}</span></dd></div>
     </dl>
   </div>
-  <p class="caption">Last measured {{since .At}} ago on the host — a snapshot, not a live chart. The CPU bar is scaled to one core (100%) as a reading convention, not an enforced limit; a backend may use more than one core. The image is shared by every container built from it; the writable layer and any volume are this backend's. Disk has no host ceiling, so it is shown as a breakdown, not a bar. Memory is shown against this backend's limit; at the limit the container is stopped by the host.</p>
+  <p class="caption">Last measured {{since .At}} ago on the host. The bars are the latest sample; any sparkline beside them is the recent trend over the last few hours, drawn from the gateway's own short history. The CPU bar is scaled to one core (100%) as a reading convention, not an enforced limit; a backend may use more than one core. The image is shared by every container built from it; the writable layer and any volume are this backend's. Disk has no host ceiling, so it is shown as a breakdown, not a bar. Memory is shown against this backend's limit; at the limit the container is stopped by the host.</p>
   {{end}}
 </section>

@@ -12,6 +12,7 @@ import (
 	"html/template"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bunnyiesart/Gatte/pkg/adminapi"
@@ -31,6 +32,7 @@ type resourcesPanelData struct {
 	At        *time.Time
 	CPU       resCPU
 	Mem       resMem
+	Net       resNet
 	Disk      resDisk
 }
 
@@ -43,6 +45,9 @@ type resCPU struct {
 	// above 100 simply fills the bar.
 	HasMeter   bool
 	MeterValue string
+	// Spark is the inline SVG sparkline of this backend's recent CPU share, or
+	// empty when there is no history to draw (design/adr/0073 §4).
+	Spark template.HTML
 }
 
 type resMem struct {
@@ -58,6 +63,17 @@ type resMem struct {
 	MeterMax   string
 	MeterLow   string
 	MeterHigh  string
+	// Spark is the inline SVG sparkline of recent memory use (design/adr/0073).
+	Spark template.HTML
+}
+
+// resNet is the network sparkline, drawn only when the runtime reported
+// cumulative counters (rootless podman often reports none). Summary carries the
+// latest cumulative totals so the line is never color-only.
+type resNet struct {
+	Has     bool
+	Spark   template.HTML
+	Summary string
 }
 
 type resDisk struct {
@@ -113,8 +129,123 @@ func (f *Front) resourcesPanel(r *http.Request, d adminapi.UpstreamDetail) (temp
 		vm.CPU = cpuView(res)
 		vm.Mem = memView(res)
 		vm.Disk = diskView(res)
+		// The short history as a sparkline beside the gauges (design/adr/0073).
+		// Best-effort: a failed or empty read simply leaves the sparklines empty,
+		// so the panel degrades to the single-sample gauges, never a broken box.
+		f.attachSparklines(r, d.Name, &vm)
 	}
 	return f.renderFragment("panel_resources.html", vm)
+}
+
+// attachSparklines reads the backend's short resource history and builds the
+// CPU, memory and (when present) network sparklines into vm. It is best-effort:
+// any error, or fewer than two points, leaves the sparklines empty and the
+// panel falls back to the live gauges alone.
+func (f *Front) attachSparklines(r *http.Request, name string, vm *resourcesPanelData) {
+	hist, err := f.op.UpstreamResourceHistory(r.Context(), name, adminapi.DefaultResourceHistoryWindow)
+	if err != nil || len(hist.Points) < 2 {
+		return
+	}
+	cpu := make([]float64, len(hist.Points))
+	mem := make([]float64, len(hist.Points))
+	for i, p := range hist.Points {
+		cpu[i] = p.CPUPercent
+		mem[i] = float64(p.MemUsedBytes)
+	}
+	vm.CPU.Spark = sparkline(cpu, "cpu", "CPU share over the recent history")
+	vm.Mem.Spark = sparkline(mem, "mem", "Memory use over the recent history")
+	vm.Net = netView(hist.Points)
+}
+
+// netView builds the network sparkline from the cumulative rx/tx counters: the
+// per-interval rate is the delta between consecutive points, clamped to zero on
+// a counter reset (a redial or new container), never a false spike
+// (design/adr/0073 §3). It draws nothing unless the runtime reported counters
+// (the latest cumulative total is non-zero), which is how a rootless backend
+// with no network stats simply has no network sparkline.
+func netView(points []adminapi.ResourceHistoryPoint) resNet {
+	last := points[len(points)-1]
+	if last.RxBytes == 0 && last.TxBytes == 0 {
+		return resNet{}
+	}
+	rates := make([]float64, 0, len(points)-1)
+	for i := 1; i < len(points); i++ {
+		prev := points[i-1].RxBytes + points[i-1].TxBytes
+		cur := points[i].RxBytes + points[i].TxBytes
+		var d float64
+		if cur >= prev {
+			d = float64(cur - prev)
+		}
+		rates = append(rates, d)
+	}
+	if len(rates) < 2 {
+		return resNet{}
+	}
+	return resNet{
+		Has:     true,
+		Spark:   sparkline(rates, "net", "Network throughput over the recent history"),
+		Summary: "Rx " + humanBytes(last.RxBytes) + " / Tx " + humanBytes(last.TxBytes) + " total",
+	}
+}
+
+// Sparkline geometry. A small inline SVG, drawn entirely from coordinates
+// computed here (design/adr/0073 §4): the CSP forbids inline style, so there is
+// no width/fill attribute set from markup -- stroke and fill come from a CSS
+// class in app.css, and there is no script and no chart library.
+const (
+	sparkWidth  = 168
+	sparkHeight = 32
+	sparkPad    = 3
+)
+
+// sparkline renders one polyline over values, normalized to the viewBox, as an
+// inline SVG whose only variable parts are the computed points and the
+// aria-label. kind is a CSS-class suffix (cpu, mem, net) chosen by the caller,
+// never user input, so the result is safe as template.HTML. Fewer than two
+// points returns "" -- a line needs two -- so the panel draws nothing rather
+// than a dot.
+func sparkline(values []float64, kind, label string) template.HTML {
+	if len(values) < 2 {
+		return ""
+	}
+	min, max := values[0], values[0]
+	for _, v := range values {
+		if v < min {
+			min = v
+		}
+		if v > max {
+			max = v
+		}
+	}
+	span := max - min
+	usableW := float64(sparkWidth - 2*sparkPad)
+	usableH := float64(sparkHeight - 2*sparkPad)
+	var b strings.Builder
+	for i, v := range values {
+		x := float64(sparkPad)
+		if len(values) > 1 {
+			x += usableW * float64(i) / float64(len(values)-1)
+		}
+		// A flat series sits on the mid-line; otherwise normalize into the band.
+		// SVG y grows downward, so a larger value is a smaller y.
+		norm := 0.5
+		if span > 0 {
+			norm = (v - min) / span
+		}
+		y := float64(sparkPad) + usableH*(1-norm)
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(strconv.FormatFloat(x, 'f', 1, 64))
+		b.WriteByte(',')
+		b.WriteString(strconv.FormatFloat(y, 'f', 1, 64))
+	}
+	// label is our own fixed English, but escape it anyway: one rule, no
+	// exceptions, and it keeps the attribute well-formed if a label ever grows.
+	svg := `<svg class="spark" viewBox="0 0 ` + strconv.Itoa(sparkWidth) + ` ` + strconv.Itoa(sparkHeight) +
+		`" preserveAspectRatio="none" role="img" aria-label="` + template.HTMLEscapeString(label) + `">` +
+		`<polyline class="spark-line spark-` + kind + `" points="` + b.String() + `"></polyline></svg>`
+	return template.HTML(svg) //nolint:gosec // geometry is computed from numbers; label is escaped; no user input reaches the markup
 }
 
 // dialedAs names how a non-container backend is reached, for the "n/a" line. A

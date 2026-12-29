@@ -6,7 +6,11 @@ package gatteweb
 // sample already rides on each adminapi.Upstream (attached by ListUpstreams the
 // same way health is), so this makes no call of its own.
 
-import "github.com/bunnyiesart/Gatte/pkg/adminapi"
+import (
+	"strconv"
+
+	"github.com/bunnyiesart/Gatte/pkg/adminapi"
+)
 
 // resourcesCell is the compact per-row view. Managed mirrors the panel: a
 // backend Gatte does not run as a container is not Managed and reads "n/a".
@@ -36,4 +40,71 @@ func resourcesCellOf(u adminapi.Upstream) resourcesCell {
 	default:
 		return resourcesCell{Managed: true, Running: true, CPU: cpuView(res), Mem: memView(res)}
 	}
+}
+
+// resourcesTotal is the fleet sum drawn once at the foot of the list, so the
+// operator reads the whole fleet's draw without adding the rows by eye
+// (design/adr/0072). N is how many backends the sum covers (measured this
+// round); a backend Gatte does not run, or one that was not up, contributes
+// nothing and is not counted. CPU is summed as a share (podman's 100% = one
+// core, so the cores figure is the sum over 100) and has no honest ceiling, so
+// it carries no bar. Memory is summed used-against-limit only over backends
+// that reported both, so the bar's max is a real sum of --memory ceilings.
+type resourcesTotal struct {
+	N       int
+	HasCPU  bool
+	Cores   string
+	Percent string
+
+	HasMem     bool
+	MemUsed    string
+	MemLimit   string
+	MemPercent string
+	AtLimit    bool
+	MeterValue string
+	MeterMax   string
+	MeterLow   string
+	MeterHigh  string
+}
+
+// resourcesTotalOf sums the measured backends into the foot total. It mirrors
+// the per-row inclusion rules: only a container backend with a sample this
+// round counts, CPU is added when a share was measured, and memory is added
+// only when both used bytes and a non-zero ceiling were measured, so the sum
+// and its bar stay consistent with the rows above.
+func resourcesTotalOf(ups []adminapi.Upstream) resourcesTotal {
+	var t resourcesTotal
+	var cpuSum float64
+	var memUsed, memLimit uint64
+	for _, u := range ups {
+		res := u.Resources
+		if res == nil || !res.Managed || !res.Measured {
+			continue
+		}
+		t.N++
+		if res.CPUPercent != nil {
+			cpuSum += *res.CPUPercent
+			t.HasCPU = true
+		}
+		if res.MemUsedBytes != nil && res.MemLimitBytes != nil && *res.MemLimitBytes != 0 {
+			memUsed += *res.MemUsedBytes
+			memLimit += *res.MemLimitBytes
+			t.HasMem = true
+		}
+	}
+	if t.HasCPU {
+		t.Cores = strconv.FormatFloat(cpuSum/100, 'f', 2, 64)
+		t.Percent = trimFloat(cpuSum) + "%"
+	}
+	if t.HasMem {
+		t.MemUsed = humanBytes(memUsed)
+		t.MemLimit = humanBytes(memLimit)
+		t.MemPercent = percent(memUsed, memLimit)
+		t.AtLimit = memUsed >= memLimit
+		t.MeterValue = strconv.FormatUint(memUsed, 10)
+		t.MeterMax = strconv.FormatUint(memLimit, 10)
+		t.MeterLow = strconv.FormatUint(memLimit*3/5, 10)
+		t.MeterHigh = strconv.FormatUint(memLimit*17/20, 10)
+	}
+	return t
 }

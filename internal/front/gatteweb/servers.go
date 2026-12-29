@@ -63,6 +63,11 @@ type serversData struct {
 	// that compact view per backend name (design/adr/0072).
 	Resources bool
 	Usage     map[string]resourcesCell
+	// Total is the fleet sum of CPU and memory over the measured backends,
+	// drawn once at the foot of the list so the whole draw reads at a glance
+	// (design/adr/0072). Zero backends measured leaves Total.N == 0 and the
+	// foot is not drawn.
+	Total resourcesTotal
 }
 
 func (f *Front) serversPage(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +116,7 @@ func (f *Front) serversPage(w http.ResponseWriter, r *http.Request) {
 		for _, u := range list.Upstreams {
 			d.Usage[u.Name] = resourcesCellOf(u)
 		}
+		d.Total = resourcesTotalOf(list.Upstreams)
 	}
 	f.render(w, r, "servers", "MCP Servers / APIs", page{Data: d, Error: strings.Join(errs, "\n")})
 }

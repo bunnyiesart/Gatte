@@ -39,6 +39,39 @@ func TestServersList_ShowsResourceUsagePerRow(t *testing.T) {
 	}
 }
 
+// TestServersList_ShowsResourceTotal: with FeatureBackendResources on, the list
+// closes with a fleet total so the whole draw reads without adding the rows by
+// eye (design/adr/0072). In the seed only casemgmt is measured, so the total
+// covers one backend: 12.4% CPU (0.12 cores) and 180/512 MiB of memory, with the
+// memory bar over the summed ceiling and no inline style (the CSP forbids it).
+func TestServersList_ShowsResourceTotal(t *testing.T) {
+	f, _ := testFrontOn(t)
+	w := httptest.NewRecorder()
+	f.routes().ServeHTTP(w, httptest.NewRequest("GET", "/servers", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /servers: %d\n%s", w.Code, w.Body)
+	}
+	s := w.Body.String()
+	for _, want := range []string{
+		`<tfoot>`,
+		`class="totals"`,
+		">Total<",
+		"1 running",            // only casemgmt measured
+		"0.12 cores",           // 12.4% summed as cores
+		"12.4%",                // CPU share
+		`value="188743680"`,    // summed memory used, 180 MiB in bytes
+		`max="536870912"`,      // summed ceiling, 512 MiB in bytes
+		"180 MiB / 512 MiB",    // used / limit
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("servers list total is missing %q\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "style=") {
+		t.Errorf("servers list emitted an inline style attribute (CSP forbids it):\n%s", s)
+	}
+}
+
 // TestServerNewPage_NoRolePrefill: the Add API form offers the grant field
 // with a placeholder, not a prefilled "analyst" value, so registering never
 // grants to a role the operator did not name (and that may not exist).

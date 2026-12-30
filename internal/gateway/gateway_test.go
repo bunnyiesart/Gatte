@@ -535,6 +535,7 @@ func newFullHarness(t *testing.T, maxResultBytes int64, q quotaSetup, allowed ..
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Maintenance:   h.health,
 		State:         h.health,
+		Stop:          h.health,
 		RoundInterval: testRoundInterval,
 	}
 	gw, err := New(h.cfg)

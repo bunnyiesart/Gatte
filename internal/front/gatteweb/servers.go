@@ -135,7 +135,11 @@ type serverDetailData struct {
 	D adminapi.UpstreamDetail
 	// Manages, Root and Redial decide the operator actions.
 	Manages, Root, Redial bool
-	Sensitive             int
+	// Lifecycle is FeatureOCILifecycle: for an oci backend the page draws
+	// Stop/Start/Restart, and Reconnect is relabelled Restart
+	// (design/adr/0074). Off for a non-oci backend and where there is no podman.
+	Lifecycle bool
+	Sensitive int
 	// Panels are the registered DetailPanel contributions, rendered in order
 	// (sections.go).
 	Panels []fragment
@@ -153,7 +157,8 @@ func (f *Front) serverDetail(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data := serverDetailData{D: d, Manages: caps.Manages, Root: caps.Root, Redial: has(adminapi.FeatureServeControl)}
+	data := serverDetailData{D: d, Manages: caps.Manages, Root: caps.Root, Redial: has(adminapi.FeatureServeControl),
+		Lifecycle: has(adminapi.FeatureOCILifecycle) && d.Transport == adminapi.UpstreamTransportOCI}
 	for _, op := range d.Operations {
 		if op.Class == adminapi.ClassSensitive {
 			data.Sensitive++
@@ -224,6 +229,65 @@ func (f *Front) serverRedial(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	res, err := f.op.RedialUpstream(r.Context(), adminapi.RedialRequest{Upstream: name})
 	f.showResult(w, r, "servers", "Reconnect "+frontkit.VisibleText(name), serverBack(name), f.serveResult(res, err))
+}
+
+// serverStop stops an oci backend's container and keeps it stopped
+// (design/adr/0074). It is destructive -- the backend goes out of service for
+// every analyst -- so the detail page makes the operator type the name, the
+// deregister pattern, and this handler refuses a confirmation that does not
+// repeat it rather than forwarding an unconfirmed stop.
+func (f *Front) serverStop(w http.ResponseWriter, r *http.Request) {
+	if !f.managed(w, r, false, adminapi.FeatureOCILifecycle) {
+		return
+	}
+	name := r.PathValue("name")
+	if r.PostForm.Get("confirm") != name {
+		out := result{Summary: "Not stopped.", Output: "Type the backend's name to confirm the stop."}
+		f.showResult(w, r, "servers", "Stop "+frontkit.VisibleText(name), serverBack(name), out)
+		return
+	}
+	res, err := f.op.StopUpstream(r.Context(), adminapi.RedialRequest{Upstream: name})
+	f.showResult(w, r, "servers", "Stop "+frontkit.VisibleText(name), serverBack(name), f.serveResult(res, err))
+}
+
+// serverStart brings a stopped oci backend back (design/adr/0074). It is
+// restorative, so it is one click, like Reconnect.
+func (f *Front) serverStart(w http.ResponseWriter, r *http.Request) {
+	if !f.managed(w, r, false, adminapi.FeatureOCILifecycle) {
+		return
+	}
+	name := r.PathValue("name")
+	res, err := f.op.StartUpstream(r.Context(), adminapi.RedialRequest{Upstream: name})
+	f.showResult(w, r, "servers", "Start "+frontkit.VisibleText(name), serverBack(name), f.serveResult(res, err))
+}
+
+// serverRestartConfirm is the pause before restarting an oci backend: Restart
+// is redial relabelled (design/adr/0074), consequential but recoverable, so it
+// takes one confirm click and no typed name.
+func (f *Front) serverRestartConfirm(w http.ResponseWriter, r *http.Request) {
+	if !f.managed(w, r, false, adminapi.FeatureOCILifecycle) {
+		return
+	}
+	name := r.PathValue("name")
+	vis := frontkit.VisibleText(name)
+	f.confirm(w, r, "servers", "Restart "+vis, confirmView{
+		Back:      f.kit.Base() + serverBack(name),
+		BackLabel: vis,
+		Lead:      "Restarting removes the container and starts it again from the same image, re-reading the credential from the vault. Its calls are answered as reconnecting until it is listed again.",
+		Action:    f.kit.Base() + serverBack(name) + "/restart",
+		Button:    "Restart",
+	})
+}
+
+// serverRestart restarts an oci backend: the same serve-control redial, under
+// the console's "Restart" label for a container (design/adr/0074).
+func (f *Front) serverRestart(w http.ResponseWriter, r *http.Request) {
+	if !f.managed(w, r, false, adminapi.FeatureOCILifecycle) {
+		return
+	}
+	name := r.PathValue("name")
+	res, err := f.op.RedialUpstream(r.Context(), adminapi.RedialRequest{Upstream: name})
+	f.showResult(w, r, "servers", "Restart "+frontkit.VisibleText(name), serverBack(name), f.serveResult(res, err))
 }
 
 func (f *Front) serverSign(w http.ResponseWriter, r *http.Request) {

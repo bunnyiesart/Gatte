@@ -301,6 +301,10 @@ func (f *Front) serveResult(q adminapi.ServeRequest, err error) result {
 	switch q.Kind {
 	case adminapi.ServeKindRedial:
 		what = "The reconnect of " + frontkit.VisibleText(q.Upstream)
+	case adminapi.ServeKindStop:
+		what, refusedTail = "Stopping "+frontkit.VisibleText(q.Upstream), "it was not stopped."
+	case adminapi.ServeKindStart:
+		what, refusedTail = "Starting "+frontkit.VisibleText(q.Upstream), "it was not started."
 	case adminapi.ServeKindHoldApprove:
 		what, refusedTail = "The approval of the held call", "nothing changed."
 	case adminapi.ServeKindHoldDeny:

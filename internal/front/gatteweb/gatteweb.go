@@ -77,6 +77,7 @@ func New(o Options) (*Front, error) {
 		"dict":    dict,
 		"sub":     func(a, b int) int { return a - b },
 		"state":   stateLabel,
+		"stateOf": stateOf,
 		"since":   showTimePtr,
 		"formend": formUntil,
 		"managed": managed,

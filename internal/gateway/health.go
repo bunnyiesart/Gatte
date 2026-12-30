@@ -352,14 +352,16 @@ func (g *Gateway) readMaintenance(ctx context.Context) (rows map[string]health.M
 // readStops reads the stop-hold table and returns the set of backends held
 // stopped (design/adr/0074). It updates g.stopped so a later call under g.mu
 // sees it, and is FAIL-SAFE, the opposite of readMaintenance: an unreadable
-// table is logged and the last set this process read is kept, so a hold
-// cannot be lost to a transient I/O fault -- a backend was stopped precisely
-// so it would not come back on its own. Returns a copy for the round to use.
-func (g *Gateway) readStops(ctx context.Context) map[string]bool {
+// table is logged and the last set this process read is kept, so a hold cannot
+// be lost to a transient I/O fault -- a backend was stopped precisely so it
+// would not come back on its own. ok is false when the read failed, so a
+// caller that has no prior set to fall back on (Connect at boot) can decline
+// to dial rather than revive a backend it cannot see is held.
+func (g *Gateway) readStops(ctx context.Context) (set map[string]bool, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.stop == nil {
-		return nil
+		return nil, true
 	}
 	rows, err := g.stop.Stops(ctx)
 	if err != nil {
@@ -367,14 +369,14 @@ func (g *Gateway) readStops(ctx context.Context) map[string]bool {
 			g.log.ErrorContext(ctx, "gateway: the backend-stop table could not be read; keeping the backends last read as stopped (fail-safe)",
 				slog.String("detail", err.Error()))
 		}
-		return maps.Clone(g.stopped)
+		return maps.Clone(g.stopped), false
 	}
-	set := make(map[string]bool, len(rows))
+	set = make(map[string]bool, len(rows))
 	for name := range rows {
 		set[name] = true
 	}
 	g.stopped = set
-	return maps.Clone(set)
+	return maps.Clone(set), true
 }
 
 // gatewayNotice is the whole gateway's maintenance in maint, or nil.

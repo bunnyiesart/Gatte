@@ -84,6 +84,21 @@ func TestStop_BootReReadsTheHold(t *testing.T) {
 	}
 }
 
+// TestStop_BootReadFailureDialsNothing: if the hold table cannot be read at
+// boot there is no prior set to fall back on, so Connect dials nothing rather
+// than revive a backend it cannot see is held. The next round recovers.
+func TestStop_BootReadFailureDialsNothing(t *testing.T) {
+	h := newHarness(t, "casemgmt.list_cases")
+	h.register("casemgmt")
+	h.serve("casemgmt", def("list_cases", "list cases"))
+	h.gw.stop = &fakeStop{err: errors.New("stop table unreadable at boot")}
+
+	h.mustConnect()
+	if n := h.dialCount("casemgmt"); n != 0 {
+		t.Errorf("casemgmt dialed %d times at boot with an unreadable hold table, want 0 (fail-safe)", n)
+	}
+}
+
 // TestStop_FailSafeKeepsAHeldBackendStopped: an unreadable hold table keeps the
 // backends last read as stopped stopped, the opposite of maintenance's
 // fail-open direction.

@@ -90,7 +90,9 @@ func newBackend(t *testing.T) backend {
 		OIDC:    config.OIDC{Audience: "https://gateway.example.internal/mcp"},
 		Connect: config.Connect{ClientID: "claude-code", CallbackPort: 33418},
 		// design/adr/0050, so the 1.6.0 operations answer.
-		Admin: config.Admin{ConsoleManages: true}, RolesFile: "/etc/gatte/roles.toml"}
+		Admin: config.Admin{ConsoleManages: true}, RolesFile: "/etc/gatte/roles.toml",
+		// design/adr/0074: the oci lifecycle opt-in, so stop/start answer.
+		OCI: config.OCI{Lifecycle: true}}
 	trail := auditsqlite.New(db)
 	tools := quarantinesqlite.New(db)
 	ctl := controlsqlite.New(db)

@@ -286,6 +286,15 @@ func (f *Front) serverRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	// Restart is redial, which the round gates with the stop hold: a stopped
+	// backend would be closed and not brought back, so a stale page that still
+	// shows Restart must not report a reconnect that cannot happen. Start is
+	// the action that brings a stopped backend up.
+	if d, err := f.upstreamDetail(r, name, true); err == nil && stateOf(d.Health) == adminapi.BackendStopped {
+		out := result{Summary: "Not restarted.", Output: "This backend is stopped. Use Start to bring it back; Restart does not revive a stopped container."}
+		f.showResult(w, r, "servers", "Restart "+frontkit.VisibleText(name), serverBack(name), out)
+		return
+	}
 	res, err := f.op.RedialUpstream(r.Context(), adminapi.RedialRequest{Upstream: name})
 	f.showResult(w, r, "servers", "Restart "+frontkit.VisibleText(name), serverBack(name), f.serveResult(res, err))
 }

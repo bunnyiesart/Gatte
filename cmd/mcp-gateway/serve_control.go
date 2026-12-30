@@ -193,8 +193,10 @@ func (s *serveStack) handleControl(ctx context.Context, logger *slog.Logger) (st
 		out := &adminapi.RedialOutcome{WasConnected: lifecycleConnected[r.ID], Live: live, Cause: string(cause)}
 		res := adminapi.ServeRequest{Redial: out}
 		switch {
-		case r.Kind == control.KindStop:
+		case r.Kind == control.KindStop && !live:
 			res.Messages = append(res.Messages, fmt.Sprintf("%s is stopped: its container was removed and it stays stopped until it is started.", r.Target))
+		case r.Kind == control.KindStop:
+			res.Messages = append(res.Messages, fmt.Sprintf("%s was taken out of service but is still live (%s); the next round removes its container.", r.Target, opDash(out.Cause)))
 		case live:
 			res.Messages = append(res.Messages, fmt.Sprintf("%s was started, with the vault as it is now, and it is live.", r.Target))
 		default:

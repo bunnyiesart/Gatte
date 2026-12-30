@@ -1131,8 +1131,14 @@ func (g *Gateway) Connect(ctx context.Context) error {
 	// The stop holds, read at boot (design/adr/0074): a backend an operator
 	// stopped is NOT dialed back by this restart. This is the half of the
 	// anti-resurrection rule a bare auto-redial would miss -- a process that
-	// forgets the hold at boot revives exactly what was stopped.
-	stopped := g.readStops(ctx)
+	// forgets the hold at boot revives exactly what was stopped. If the table
+	// cannot be read at all, there is no prior set to fall back on, so this
+	// boot dials nothing (fail-safe): the next round reads the table and brings
+	// up whatever is not held, rather than reviving a held backend unseen.
+	stopped, stopsOK := g.readStops(ctx)
+	if !stopsOK {
+		g.log.ErrorContext(ctx, "gateway: the backend-stop table could not be read at boot; dialing nothing this round so a stopped backend is not revived unseen")
+	}
 
 	// Each ready entry is brought up and listed in its own goroutine, all
 	// under ctx, and handed to the quarantine as soon as it answers. Done
@@ -1152,9 +1158,11 @@ func (g *Gateway) Connect(ctx context.Context) error {
 	// error does not depend on who answered first.
 	bring := make([]registry.UpstreamServer, 0, len(ready))
 	for _, entry := range ready {
-		if stopped[entry.Name] {
-			g.log.InfoContext(ctx, "gateway: upstream is stopped by an operator; not dialing it at boot",
-				slog.String("upstream", entry.Name))
+		if !stopsOK || stopped[entry.Name] {
+			if stopsOK {
+				g.log.InfoContext(ctx, "gateway: upstream is stopped by an operator; not dialing it at boot",
+					slog.String("upstream", entry.Name))
+			}
 			continue
 		}
 		bring = append(bring, entry)
@@ -1196,9 +1204,10 @@ func (g *Gateway) Connect(ctx context.Context) error {
 	dialedAll := make(map[string]bool, len(ready))
 	for _, entry := range ready {
 		readyNames = append(readyNames, entry.Name)
-		// A stopped backend was not dialed, so it has no attempt to stamp;
-		// settleHealth reads g.stopped and records it as stopped.
-		dialedAll[entry.Name] = !stopped[entry.Name]
+		// A stopped backend -- or any backend when the hold table could not be
+		// read at boot -- was not dialed, so it has no attempt to stamp;
+		// settleHealth reads g.stopped and records a held one as stopped.
+		dialedAll[entry.Name] = stopsOK && !stopped[entry.Name]
 		if _, up := conns[entry.Name]; up {
 			continue
 		}
@@ -1400,8 +1409,9 @@ func (g *Gateway) Reconcile(ctx context.Context) error {
 	// The stop holds, read every round (design/adr/0074): a held backend is
 	// not dialed, and one that is still live is closed this round -- the
 	// first-round sweep that makes a stop stick against the auto-redial of
-	// ADR-0024. Fail-safe: an unreadable table keeps the last set.
-	stopped := g.readStops(ctx)
+	// ADR-0024. Fail-safe: an unreadable table keeps the last set this process
+	// read (readStops returns it), so a running gateway never revives a hold.
+	stopped, _ := g.readStops(ctx)
 
 	var failures []error
 

@@ -23,7 +23,7 @@ import (
 // newLifecycleService builds a service whose one registered backend has the
 // given transport, with a real stop store and a serve stand-in that answers
 // every filed request as applied.
-func newLifecycleService(t *testing.T, transport string) (*admin.Service, *healthsqlite.Store) {
+func newLifecycleService(t *testing.T, transport string) (*admin.Service, *healthsqlite.Store, *config.Config) {
 	t.Helper()
 	db, err := store.Open(":memory:")
 	if err != nil {
@@ -39,6 +39,7 @@ func newLifecycleService(t *testing.T, transport string) (*admin.Service, *healt
 	ctl := controlsqlite.New(db)
 	stops := healthsqlite.New(db)
 	cfg := &config.Config{}
+	cfg.OCI.Lifecycle = true
 	svc, err := admin.New(admin.Deps{
 		Config: func() (*config.Config, error) { return cfg, nil },
 		Record: func(context.Context, *config.Config, audit.Record) error { return nil },
@@ -61,11 +62,11 @@ func newLifecycleService(t *testing.T, transport string) (*admin.Service, *healt
 	if err := ctl.RecordProcess(context.Background(), control.Process{PID: 4242, Boot: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	return svc, stops
+	return svc, stops, cfg
 }
 
 func TestLifecycle_StopWritesTheHoldAndFilesForOCI(t *testing.T) {
-	svc, stops := newLifecycleService(t, adminapi.UpstreamTransportOCI)
+	svc, stops, _ := newLifecycleService(t, adminapi.UpstreamTransportOCI)
 	ctx := context.Background()
 
 	res, err := svc.Stop(ctx, op, adminapi.RedialRequest{Upstream: "casemgmt"})
@@ -85,7 +86,7 @@ func TestLifecycle_StopWritesTheHoldAndFilesForOCI(t *testing.T) {
 }
 
 func TestLifecycle_StartClearsTheHoldForOCI(t *testing.T) {
-	svc, stops := newLifecycleService(t, adminapi.UpstreamTransportOCI)
+	svc, stops, _ := newLifecycleService(t, adminapi.UpstreamTransportOCI)
 	ctx := context.Background()
 	if _, err := stops.SetStop(ctx, health.Stop{Target: "casemgmt", SetBy: "tester", SetAt: time.Now()}); err != nil {
 		t.Fatal(err)
@@ -108,7 +109,7 @@ func TestLifecycle_StartClearsTheHoldForOCI(t *testing.T) {
 }
 
 func TestLifecycle_RefusesANonOCIBackend(t *testing.T) {
-	svc, stops := newLifecycleService(t, "http")
+	svc, stops, _ := newLifecycleService(t, "http")
 	ctx := context.Background()
 
 	for _, tc := range []struct {
@@ -136,8 +137,28 @@ func TestLifecycle_RefusesANonOCIBackend(t *testing.T) {
 	}
 }
 
+// TestLifecycle_RefusedWhenTheOptInIsOff: the deployment opt-out is enforced
+// at the API, not only in whoami -- an operator-socket call must not stop a
+// backend when [oci] lifecycle is off.
+func TestLifecycle_RefusedWhenTheOptInIsOff(t *testing.T) {
+	svc, stops, cfg := newLifecycleService(t, adminapi.UpstreamTransportOCI)
+	cfg.OCI.Lifecycle = false // the deployment opt-out
+	ctx := context.Background()
+
+	if _, err := svc.Stop(ctx, op, adminapi.RedialRequest{Upstream: "casemgmt"}); code(err) != adminapi.CodeFeatureDisabled {
+		t.Errorf("Stop with the opt-in off = %v, want feature_disabled", err)
+	}
+	held, err := stops.Stops(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(held) != 0 {
+		t.Errorf("a refused stop wrote a hold: %v", held)
+	}
+}
+
 func TestLifecycle_ValidatesTheRequest(t *testing.T) {
-	svc, _ := newLifecycleService(t, adminapi.UpstreamTransportOCI)
+	svc, _, _ := newLifecycleService(t, adminapi.UpstreamTransportOCI)
 	ctx := context.Background()
 	if _, err := svc.Stop(ctx, op, adminapi.RedialRequest{}); code(err) != adminapi.CodeInvalidArgument {
 		t.Errorf("Stop without a name = %v", err)

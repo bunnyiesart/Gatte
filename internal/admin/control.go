@@ -123,6 +123,14 @@ func (s *Service) lifecyclePrecheck(ctx context.Context, a Actor, req adminapi.R
 	if err != nil {
 		return nil, adminapi.Upstream{}, err
 	}
+	// The deployment opt-out is enforced here, not only in whoami: the stop is
+	// destructive (it takes a credentialed backend out of service for every
+	// analyst), and the operator socket is reachable without the console, so
+	// the config switch has to refuse the API call too (design/adr/0074 §5).
+	if !cfg.OCI.Lifecycle {
+		return nil, adminapi.Upstream{}, adminapi.NewError(adminapi.CodeFeatureDisabled,
+			"the oci lifecycle actions are off: set [oci] lifecycle = true to turn them on").With("key", "oci.lifecycle")
+	}
 	u, err := s.registeredUpstream(ctx, req.Upstream)
 	if err != nil {
 		return nil, adminapi.Upstream{}, err

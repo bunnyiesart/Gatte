@@ -101,6 +101,19 @@ func TestServerStop_RefusesAMistypedName(t *testing.T) {
 	}
 }
 
+// Restart must not be forwarded for a stopped backend: a stale page that still
+// shows Restart would otherwise report a reconnect the stop hold prevents.
+func TestServerRestart_RefusedWhileStopped(t *testing.T) {
+	f, c := testFrontOn(t)
+	c.Server.AddFeature(adminapi.FeatureOCILifecycle)
+	postForm(t, f, "/servers/casemgmt/stop", url.Values{"confirm": {"casemgmt"}})
+
+	body := postForm(t, f, "/servers/casemgmt/restart", url.Values{})
+	if !strings.Contains(body, "Not restarted") || !strings.Contains(body, "Use Start") {
+		t.Errorf("restart of a stopped backend was not refused:\n%s", body)
+	}
+}
+
 func getBody(t *testing.T, f *Front, path string) string {
 	t.Helper()
 	w := get(t, f, path)

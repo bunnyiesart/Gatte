@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Gatte management API
-  version: 1.14.0
+  version: 1.15.0
   summary: The backend every Gatte front talks to (design/adr/0040).
   description: |
     Served by `mcp-gateway admin` over UNIX sockets only. There is no TCP
@@ -975,9 +975,10 @@ components:
         | up | connected, listed since it was dialled, and not found dead |
         | reconnecting | not connected, or a new process not listed yet (`cause` `not_listed`); the next round dials or lists it |
         | down | not connected, and no dial is scheduled (`cause` `held_back`): an operator has to act |
+        | stopped | an operator stopped the oci container (`cause` `stopped`, 1.15.0); kept down across the auto-redial and restarts until started. Distinct from down, and not counted in `backends_down` |
         | maintenance | an operator put it in maintenance; calls are answered without dialing it |
         | unknown | no report from the gateway process |
-      enum: [up, reconnecting, down, maintenance, unknown]
+      enum: [up, reconnecting, down, stopped, maintenance, unknown]
     BackendHealth:
       type: object
       description: |
@@ -2594,6 +2595,59 @@ paths:
         answer comes after one round, with `redial.live`. Refused while
         dials are held back (`held_back`), or for a backend `serve` does
         not consider servable (`not_servable`).
+      parameters: [{$ref: '#/components/parameters/GatteFront'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RedialRequest'}
+      responses:
+        '200':
+          description: Filed and rung; `state` says whether `serve` answered within the wait.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServeRequest'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/upstreams/stop:
+    post:
+      operationId: stopUpstream
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: Ask the running gateway to stop one oci backend's container and keep it stopped (1.15.0). `serve` writes `(upstream stop)`. Feature `oci_lifecycle`.
+      description: |
+        The first write action on a container's lifecycle (design/adr/0074):
+        it removes the container and keeps it stopped, without deregistering,
+        so the tools keep their stable listing and a call is answered with the
+        honest `stopped` state. The intent is durable — it survives the
+        auto-redial and a restart until `POST /v1/upstreams/start`. Reuses
+        `RedialRequest` and answers a `ServeRequest`. A lifecycle action on a
+        non-oci backend is refused with `not_managed`; stopping an
+        already-stopped backend is `applied`, a no-op.
+      parameters: [{$ref: '#/components/parameters/GatteFront'}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RedialRequest'}
+      responses:
+        '200':
+          description: Filed and rung; `state` says whether `serve` answered within the wait.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServeRequest'}
+        default: {$ref: '#/components/responses/Error'}
+  /v1/upstreams/start:
+    post:
+      operationId: startUpstream
+      tags: [serve]
+      x-gatte-socket: [operator]
+      summary: Ask the running gateway to clear the stop of one oci backend and dial it again (1.15.0). `serve` writes `(upstream start)`. Feature `oci_lifecycle`.
+      description: |
+        The inverse of `POST /v1/upstreams/stop` (design/adr/0074): it clears
+        the durable stop and the next round dials the backend, re-resolving the
+        credential as a redial does. Reuses `RedialRequest` and answers a
+        `ServeRequest`. Refused with `not_managed` for a non-oci backend;
+        starting an already-running backend is `applied`, a no-op.
       parameters: [{$ref: '#/components/parameters/GatteFront'}]
       requestBody:
         required: true

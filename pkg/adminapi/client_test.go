@@ -112,7 +112,7 @@ func newBackend(t *testing.T) backend {
 			return []adminapi.Upstream{{Name: "casemgmt"}}, nil
 		},
 		Config: func() (*config.Config, error) { return cfg, nil },
-		Tools:  tools, Blocks: accesssqlite.New(db), Trail: trail, Quota: quotasqlite.New(db), Maintenance: healthsqlite.New(db), Health: healthsqlite.New(db), Resources: resourcesqlite.New(db),
+		Tools:  tools, Blocks: accesssqlite.New(db), Trail: trail, Quota: quotasqlite.New(db), Maintenance: healthsqlite.New(db), Health: healthsqlite.New(db), StopStore: healthsqlite.New(db), Resources: resourcesqlite.New(db),
 		Record:   func(ctx context.Context, _ *config.Config, rec audit.Record) error { return trail.Record(ctx, rec) },
 		Accounts: func(c *config.Config) (idp.Directory, error) { return autheliafile.New(c.IdP.UsersFile), nil },
 		IsBusy:   store.IsBusy,
@@ -275,6 +275,16 @@ func TestClient_CoversEveryOperationOfTheContractAgainstTheRealBackend(t *testin
 	do("redialUpstream", err)
 	if err == nil && (redialed.Kind != adminapi.ServeKindRedial || redialed.Upstream != "casemgmt") {
 		t.Errorf("redialUpstream = %+v", redialed)
+	}
+	stopResp, err := op.StopUpstream(ctx, adminapi.RedialRequest{Upstream: "casemgmt"})
+	do("stopUpstream", err)
+	if err == nil && stopResp.Upstream != "casemgmt" {
+		t.Errorf("stopUpstream = %+v", stopResp)
+	}
+	startResp, err := op.StartUpstream(ctx, adminapi.RedialRequest{Upstream: "casemgmt"})
+	do("startUpstream", err)
+	if err == nil && startResp.Upstream != "casemgmt" {
+		t.Errorf("startUpstream = %+v", startResp)
 	}
 	again, err := op.ServeRequestByID(ctx, reloaded.ID)
 	do("serveRequest", err)

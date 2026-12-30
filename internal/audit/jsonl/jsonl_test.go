@@ -54,7 +54,7 @@ var heartbeatKeys = []string{
 	"v", "type", "ts", "chain", "boot", "head", "records",
 	"allowed", "denied", "failed", "upstreams", "tools", "suspended",
 	"pending", "changed",
-	"backends_up", "backends_reconnecting", "backends_down", "backends_maintenance", "gateway_maintenance",
+	"backends_up", "backends_reconnecting", "backends_down", "backends_stopped", "backends_maintenance", "gateway_maintenance",
 }
 
 const testChain = "gatte-jail-01"
@@ -723,20 +723,20 @@ func TestHeartbeatCarriesTheQuarantineBacklog(t *testing.T) {
 // "unknown" when the maintenance table could not be read.
 func TestHeartbeatCarriesBackendStateCounts(t *testing.T) {
 	h := newHarness(t)
-	if jsonl.Version != 5 {
-		t.Errorf("Version = %d, want 5: the heartbeat gained fields", jsonl.Version)
+	if jsonl.Version != 6 {
+		t.Errorf("Version = %d, want 6: the heartbeat gained fields", jsonl.Version)
 	}
 	hb, err := h.rec.Heartbeat(context.Background(), jsonl.Stats{Boot: time.Now(), Now: time.Now(),
-		BackendsUp: 3, BackendsReconnecting: 1, BackendsDown: 0, BackendsMaintenance: -1, GatewayMaintenance: "unknown"})
+		BackendsUp: 3, BackendsReconnecting: 1, BackendsDown: 0, BackendsStopped: 2, BackendsMaintenance: -1, GatewayMaintenance: "unknown"})
 	if err != nil {
 		t.Fatalf("Heartbeat: %v", err)
 	}
-	if hb.BackendsUp != 3 || hb.BackendsMaintenance != -1 || hb.GatewayMaintenance != "unknown" {
+	if hb.BackendsUp != 3 || hb.BackendsStopped != 2 || hb.BackendsMaintenance != -1 || hb.GatewayMaintenance != "unknown" {
 		t.Errorf("heartbeat = %+v", hb)
 	}
 	got := h.decoded()
 	if got[0]["backends_up"] != float64(3) || got[0]["backends_reconnecting"] != float64(1) || got[0]["backends_down"] != float64(0) ||
-		got[0]["backends_maintenance"] != float64(-1) || got[0]["gateway_maintenance"] != "unknown" {
+		got[0]["backends_stopped"] != float64(2) || got[0]["backends_maintenance"] != float64(-1) || got[0]["gateway_maintenance"] != "unknown" {
 		t.Errorf("line = %v", got[0])
 	}
 }

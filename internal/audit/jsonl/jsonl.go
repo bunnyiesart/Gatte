@@ -127,7 +127,14 @@ import (
 // never a backend's name. Record lines are unchanged in shape; the
 // `(backend health)` transitions they now also carry are ordinary records
 // (caller `(gateway)`).
-const Version = 5
+//
+// 6 (design/adr/0074): the heartbeat carries `backends_stopped`, the count of
+// oci backends an operator is keeping stopped. It is counted apart from
+// `backends_down` on purpose -- a stopped backend is an operator's decision,
+// not a fault -- so the `backends_down>0` alert keeps its meaning. Record
+// lines are unchanged in shape; the `(upstream stop)`/`(upstream start)`
+// actions they now also carry are ordinary operator records.
+const Version = 6
 
 // Line and Heartbeat type discriminators, as they appear in the `type`
 // field. They are a declared interface: a SIEM query filters on them, so
@@ -334,6 +341,10 @@ type Heartbeat struct {
 	BackendsUp           int `json:"backends_up"`
 	BackendsReconnecting int `json:"backends_reconnecting"`
 	BackendsDown         int `json:"backends_down"`
+	// BackendsStopped is how many oci backends an operator is keeping stopped
+	// (design/adr/0074). Apart from BackendsDown on purpose: a stopped backend
+	// is a decision, not a fault, so it must not trip a backends_down alert.
+	BackendsStopped int `json:"backends_stopped"`
 	// BackendsMaintenance is how many backends have a maintenance row, -1
 	// when the table could not be read for this beat.
 	BackendsMaintenance int `json:"backends_maintenance"`
@@ -554,6 +565,7 @@ type Stats struct {
 	BackendsUp           int
 	BackendsReconnecting int
 	BackendsDown         int
+	BackendsStopped      int
 	BackendsMaintenance  int
 	GatewayMaintenance   string
 }
@@ -673,6 +685,7 @@ func (r *Recorder) Heartbeat(ctx context.Context, st Stats) (Heartbeat, error) {
 		BackendsUp:           st.BackendsUp,
 		BackendsReconnecting: st.BackendsReconnecting,
 		BackendsDown:         st.BackendsDown,
+		BackendsStopped:      st.BackendsStopped,
 		BackendsMaintenance:  st.BackendsMaintenance,
 		GatewayMaintenance:   st.GatewayMaintenance,
 	}

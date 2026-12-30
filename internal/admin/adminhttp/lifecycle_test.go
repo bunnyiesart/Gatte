@@ -78,10 +78,10 @@ func TestAudit_UntilIsParsedLikeSince(t *testing.T) {
 			t.Errorf("whoami does not list feature %s: %v", f, me.Features)
 		}
 	}
-	// 1.14.0 since design/adr/0073 (per-backend resource history + sparkline,
-	// adding the history route and fields); the whoami features of 1.4.0
-	// through 1.6.0 are still listed above.
-	if me.ContractVersion != "1.14.0" {
+	// 1.15.0 since design/adr/0074 (oci lifecycle stop/start/restart, adding
+	// the stop and start routes and the stopped state); the whoami features of
+	// 1.4.0 through 1.6.0 are still listed above.
+	if me.ContractVersion != "1.15.0" {
 		t.Errorf("contract version %s", me.ContractVersion)
 	}
 }

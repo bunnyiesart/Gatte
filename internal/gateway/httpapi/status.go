@@ -115,7 +115,7 @@ var gatteStatusOutputSchema = json.RawMessage(`{
         "type": "object", "required": ["name", "state"],
         "properties": {
           "name": {"type": "string"},
-          "state": {"enum": ["up", "reconnecting", "down", "maintenance"]},
+          "state": {"enum": ["up", "reconnecting", "down", "stopped", "maintenance"]},
           "since": {"type": "string", "format": "date-time"},
           "last_attempt": {"type": "string", "format": "date-time"},
           "next_attempt": {"type": "string", "format": "date-time"},

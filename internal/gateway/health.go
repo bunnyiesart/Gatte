@@ -47,6 +47,7 @@ const backendHealthTool = "(backend health)"
 const (
 	reasonBackendReconnecting = "backend unavailable: reconnecting"
 	reasonBackendDown         = "backend unavailable: down"
+	reasonBackendStopped      = "backend unavailable: stopped"
 	reasonBackendMaintenance  = "backend in maintenance"
 	reasonBackendUpFirst      = "backend up: first observed"
 	// reasonBackendDownPrefix is followed by ": " and the cause.
@@ -64,6 +65,11 @@ const (
 	StateReconnecting BackendState = "reconnecting"
 	StateDown         BackendState = "down"
 	StateMaintenance  BackendState = "maintenance"
+	// StateStopped is a backend an operator stopped and is keeping stopped
+	// (design/adr/0074): distinct from down ("needs an operator") because an
+	// operator already decided, and it supersedes maintenance. No dial is
+	// scheduled, so like down it has no next attempt.
+	StateStopped BackendState = "stopped"
 )
 
 // MaintenanceNotice is the part of a maintenance row an analyst may see
@@ -246,6 +252,12 @@ func (g *Gateway) settleHealth(servable []string, keep func(string) bool, frozen
 		cause := health.Cause("")
 		switch {
 		case live:
+		case g.stopped[name]:
+			// An operator is keeping this backend stopped (design/adr/0074).
+			// It is a durable intent, not a transient dial failure, so it
+			// outranks the live-derived causes: a stopped backend is not
+			// "reconnecting" and not "down", and the round does not dial it.
+			cause = health.CauseStopped
 		case alive:
 			cause = health.CauseNotListed
 		case frozen:
@@ -281,10 +293,15 @@ func (g *Gateway) publicState(name string, maint map[string]health.Maintenance, 
 		return BackendStatus{}, false
 	}
 	st := BackendStatus{Name: name, Since: b.since, LastAttempt: b.lastAttempt}
-	if !b.live && b.cause != health.CauseHeldBack {
+	if !b.live && b.cause != health.CauseHeldBack && b.cause != health.CauseStopped {
 		st.NextAttempt = g.nextAttempt()
 	}
 	switch m, inMaint := maint[name]; {
+	case b.cause == health.CauseStopped && !b.live:
+		// Stopped supersedes maintenance (design/adr/0074): it is the stronger
+		// fact, an operator took the backend out of service, and it is not
+		// being dialed, so there is no next attempt to show.
+		st.State = StateStopped
 	case inMaint:
 		st.State, st.Since, st.Maintenance = StateMaintenance, m.StartedAt, noticeOf(m, now)
 		if b.live {
@@ -330,6 +347,36 @@ func (g *Gateway) readMaintenance(ctx context.Context) (rows map[string]health.M
 		rows[m.Target] = m
 	}
 	return rows, true
+}
+
+// readStops reads the stop-hold table and returns the set of backends held
+// stopped (design/adr/0074). It updates g.stopped so a later call under g.mu
+// sees it, and is FAIL-SAFE, the opposite of readMaintenance: an unreadable
+// table is logged and the last set this process read is kept, so a hold cannot
+// be lost to a transient I/O fault -- a backend was stopped precisely so it
+// would not come back on its own. ok is false when the read failed, so a
+// caller that has no prior set to fall back on (Connect at boot) can decline
+// to dial rather than revive a backend it cannot see is held.
+func (g *Gateway) readStops(ctx context.Context) (set map[string]bool, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.stop == nil {
+		return nil, true
+	}
+	rows, err := g.stop.Stops(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			g.log.ErrorContext(ctx, "gateway: the backend-stop table could not be read; keeping the backends last read as stopped (fail-safe)",
+				slog.String("detail", err.Error()))
+		}
+		return maps.Clone(g.stopped), false
+	}
+	set = make(map[string]bool, len(rows))
+	for name := range rows {
+		set[name] = true
+	}
+	g.stopped = set
+	return maps.Clone(set), true
 }
 
 // gatewayNotice is the whole gateway's maintenance in maint, or nil.
@@ -393,6 +440,8 @@ func (e *UnavailableError) reason() string {
 		return reasonBackendMaintenance
 	case StateDown:
 		return reasonBackendDown
+	case StateStopped:
+		return reasonBackendStopped
 	default:
 		return reasonBackendReconnecting
 	}

@@ -1638,6 +1638,12 @@ type OCI struct {
 	// CPUs is --cpus, in cores. At least 0.01 (podman's floor), and no
 	// more than the host has, which podman checks at run.
 	CPUs *float64 `toml:"cpus"`
+	// Lifecycle opts the deployment in to the console's oci lifecycle actions
+	// (stop/start/restart, design/adr/0074). Off by default: stop is
+	// destructive (it takes a credentialed backend out of service for every
+	// analyst), so it is enabled deliberately and independently of registering
+	// and observing. With podman absent the feature is off whatever this says.
+	Lifecycle bool `toml:"lifecycle"`
 }
 
 // ociUser, ociMemory and the bounds below restate the oci adapter's rule

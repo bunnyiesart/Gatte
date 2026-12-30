@@ -547,6 +547,7 @@ func buildServer(ctx context.Context, cfg *config.Config, logger *slog.Logger) (
 		// over the same file the management backend reads it from.
 		Maintenance:   healthsqlite.New(db),
 		State:         healthsqlite.New(db),
+		Stop:          healthsqlite.New(db),
 		RoundInterval: cfg.Quarantine.RefreshEvery(),
 		Boot:          stack.boot,
 	})
@@ -1103,6 +1104,7 @@ func (s *serveStack) heartbeat(ctx context.Context, logger *slog.Logger) {
 		slog.Int("backends_up", st.BackendsUp),
 		slog.Int("backends_reconnecting", st.BackendsReconnecting),
 		slog.Int("backends_down", st.BackendsDown),
+		slog.Int("backends_stopped", st.BackendsStopped),
 		slog.Int("backends_maintenance", inMaintenance),
 		slog.String("gateway_maintenance", gatewayMaintenance),
 		slog.Uint64("allowed", st.Allowed),
@@ -1139,6 +1141,7 @@ func (s *serveStack) heartbeat(ctx context.Context, logger *slog.Logger) {
 		BackendsUp:           st.BackendsUp,
 		BackendsReconnecting: st.BackendsReconnecting,
 		BackendsDown:         st.BackendsDown,
+		BackendsStopped:      st.BackendsStopped,
 		BackendsMaintenance:  inMaintenance,
 		GatewayMaintenance:   gatewayMaintenance,
 	})

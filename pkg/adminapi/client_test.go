@@ -90,7 +90,9 @@ func newBackend(t *testing.T) backend {
 		OIDC:    config.OIDC{Audience: "https://gateway.example.internal/mcp"},
 		Connect: config.Connect{ClientID: "claude-code", CallbackPort: 33418},
 		// design/adr/0050, so the 1.6.0 operations answer.
-		Admin: config.Admin{ConsoleManages: true}, RolesFile: "/etc/gatte/roles.toml"}
+		Admin: config.Admin{ConsoleManages: true}, RolesFile: "/etc/gatte/roles.toml",
+		// design/adr/0074: the oci lifecycle opt-in, so stop/start answer.
+		OCI: config.OCI{Lifecycle: true}}
 	trail := auditsqlite.New(db)
 	tools := quarantinesqlite.New(db)
 	ctl := controlsqlite.New(db)
@@ -112,7 +114,7 @@ func newBackend(t *testing.T) backend {
 			return []adminapi.Upstream{{Name: "casemgmt"}}, nil
 		},
 		Config: func() (*config.Config, error) { return cfg, nil },
-		Tools:  tools, Blocks: accesssqlite.New(db), Trail: trail, Quota: quotasqlite.New(db), Maintenance: healthsqlite.New(db), Health: healthsqlite.New(db), Resources: resourcesqlite.New(db),
+		Tools:  tools, Blocks: accesssqlite.New(db), Trail: trail, Quota: quotasqlite.New(db), Maintenance: healthsqlite.New(db), Health: healthsqlite.New(db), StopStore: healthsqlite.New(db), Resources: resourcesqlite.New(db),
 		Record:   func(ctx context.Context, _ *config.Config, rec audit.Record) error { return trail.Record(ctx, rec) },
 		Accounts: func(c *config.Config) (idp.Directory, error) { return autheliafile.New(c.IdP.UsersFile), nil },
 		IsBusy:   store.IsBusy,
@@ -275,6 +277,16 @@ func TestClient_CoversEveryOperationOfTheContractAgainstTheRealBackend(t *testin
 	do("redialUpstream", err)
 	if err == nil && (redialed.Kind != adminapi.ServeKindRedial || redialed.Upstream != "casemgmt") {
 		t.Errorf("redialUpstream = %+v", redialed)
+	}
+	stopResp, err := op.StopUpstream(ctx, adminapi.RedialRequest{Upstream: "casemgmt"})
+	do("stopUpstream", err)
+	if err == nil && stopResp.Upstream != "casemgmt" {
+		t.Errorf("stopUpstream = %+v", stopResp)
+	}
+	startResp, err := op.StartUpstream(ctx, adminapi.RedialRequest{Upstream: "casemgmt"})
+	do("startUpstream", err)
+	if err == nil && startResp.Upstream != "casemgmt" {
+		t.Errorf("startUpstream = %+v", startResp)
 	}
 	again, err := op.ServeRequestByID(ctx, reloaded.ID)
 	do("serveRequest", err)

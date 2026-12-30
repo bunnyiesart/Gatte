@@ -85,6 +85,10 @@ func (s *serveStack) handleControl(ctx context.Context, logger *slog.Logger) (st
 	roundNeeded := false
 	var redials []control.Request
 	redialed := map[int64]bool{}
+	// Stops and starts are reported after the round the same way, each with
+	// whether it had a live connection when it was taken (design/adr/0074).
+	var lifecycles []control.Request
+	lifecycleConnected := map[int64]bool{}
 	for _, r := range pending {
 		switch r.Kind {
 		case control.KindReload:
@@ -107,6 +111,25 @@ func (s *serveStack) handleControl(ctx context.Context, logger *slog.Logger) (st
 			}
 			redialed[r.ID] = connected
 			redials = append(redials, r)
+			roundNeeded = true
+		case control.KindStop:
+			// The durable hold is already in backend_stop (the management
+			// service wrote it before filing). This marks the live connection
+			// gone so a call in flight is answered as stopped at once; the round
+			// then reads the hold, closes the container and keeps it stopped.
+			connected, err := s.gateway.Stop(ctx, r.Target)
+			if errors.Is(err, gateway.ErrClosed) {
+				return true, 0
+			}
+			lifecycleConnected[r.ID] = connected
+			lifecycles = append(lifecycles, r)
+			roundNeeded = true
+		case control.KindStart:
+			// The hold is already cleared; a round brings the backend up by the
+			// ADR-0024 dial rule, now that the stop no longer gates it.
+			live, _, _ := s.gateway.BackendState(r.Target)
+			lifecycleConnected[r.ID] = live
+			lifecycles = append(lifecycles, r)
 			roundNeeded = true
 		case control.KindHoldApprove, control.KindHoldDeny:
 			// A hold decision reaches the live registry, not the file or a
@@ -158,6 +181,26 @@ func (s *serveStack) handleControl(ctx context.Context, logger *slog.Logger) (st
 			res.Messages = append(res.Messages, fmt.Sprintf("%s had no live connection; it was dialled and is not live yet (%s). The next round tries again.", r.Target, opDash(out.Cause)))
 		default:
 			res.Messages = append(res.Messages, fmt.Sprintf("%s was dropped; it is not live again yet (%s). The next round tries again, and its calls are answered as reconnecting meanwhile.", r.Target, opDash(out.Cause)))
+		}
+		reason := fmt.Sprintf("was connected: %t; live after the round: %t", out.WasConnected, live)
+		if !live && out.Cause != "" {
+			reason += " (" + out.Cause + ")"
+		}
+		s.finish(ctx, logger, r, control.OutcomeApplied, res, reason)
+	}
+	for _, r := range lifecycles {
+		live, cause, _ := s.gateway.BackendState(r.Target)
+		out := &adminapi.RedialOutcome{WasConnected: lifecycleConnected[r.ID], Live: live, Cause: string(cause)}
+		res := adminapi.ServeRequest{Redial: out}
+		switch {
+		case r.Kind == control.KindStop && !live:
+			res.Messages = append(res.Messages, fmt.Sprintf("%s is stopped: its container was removed and it stays stopped until it is started.", r.Target))
+		case r.Kind == control.KindStop:
+			res.Messages = append(res.Messages, fmt.Sprintf("%s was taken out of service but is still live (%s); the next round removes its container.", r.Target, opDash(out.Cause)))
+		case live:
+			res.Messages = append(res.Messages, fmt.Sprintf("%s was started, with the vault as it is now, and it is live.", r.Target))
+		default:
+			res.Messages = append(res.Messages, fmt.Sprintf("%s was started; it is not live yet (%s). The next round tries again.", r.Target, opDash(out.Cause)))
 		}
 		reason := fmt.Sprintf("was connected: %t; live after the round: %t", out.WasConnected, live)
 		if !live && out.Cause != "" {
@@ -257,8 +300,13 @@ func (s *serveStack) reloadConfig(ctx context.Context, logger *slog.Logger) (out
 func (s *serveStack) finish(ctx context.Context, logger *slog.Logger, r control.Request, outcome string, res adminapi.ServeRequest, reason string) {
 	now := time.Now().UTC()
 	tool, target := admin.ConfigReload, admin.OperatorTarget
-	if r.Kind == control.KindRedial {
+	switch r.Kind {
+	case control.KindRedial:
 		tool, target = admin.UpstreamRedial, r.Target
+	case control.KindStop:
+		tool, target = admin.UpstreamStop, r.Target
+	case control.KindStart:
+		tool, target = admin.UpstreamStart, r.Target
 	}
 	if reason == "" {
 		reason = outcome

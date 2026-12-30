@@ -116,6 +116,16 @@ func (f *Front) maintenanceOff(w http.ResponseWriter, r *http.Request) {
 
 // stateLabel is how a page names a backend state; an unknown one is shown
 // as it came.
+// stateOf is the backend's health state, or "" when there is no health row:
+// the detail page uses it to choose the lifecycle action without dereferencing
+// a nil *BackendHealth in the template.
+func stateOf(h *adminapi.BackendHealth) string {
+	if h == nil {
+		return ""
+	}
+	return h.State
+}
+
 func stateLabel(s string) string {
 	switch s {
 	case adminapi.BackendUp:
@@ -124,6 +134,8 @@ func stateLabel(s string) string {
 		return "Reconnecting"
 	case adminapi.BackendDown:
 		return "Down"
+	case adminapi.BackendStopped:
+		return "Stopped"
 	case adminapi.BackendMaintenance:
 		return "In maintenance"
 	case adminapi.BackendUnknown:

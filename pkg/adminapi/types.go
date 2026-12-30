@@ -12,7 +12,7 @@ import "time"
 
 // ContractVersion is the api/admin.openapi.yaml info.version these types
 // implement.
-const ContractVersion = "1.14.0"
+const ContractVersion = "1.15.0"
 
 // Default socket paths (design/adr/0040 §1).
 const (
@@ -711,7 +711,19 @@ const (
 	// sensitive_uncleared and the error codes not_sensitive, not_approved
 	// and no_non_read_grant (design/adr/0048), since 1.5.0.
 	FeatureToolClear = "tool_clear"
+	// FeatureOCILifecycle: POST /v1/upstreams/stop and /v1/upstreams/start,
+	// the ServeKindStop/ServeKindStart requests, the `stopped` backend state
+	// and the (upstream stop)/(upstream start) operator rows
+	// (design/adr/0074), since 1.15.0. Advertised only where serve-control and
+	// podman are both present and the configuration opts in, so the podman-less
+	// published image never draws the lifecycle buttons. restart reuses redial.
+	FeatureOCILifecycle = "oci_lifecycle"
 )
+
+// Backend states a backend reports (BackendHealth.State), since 1.15.0. The
+// set is open; BackendStopped is an operator keeping an oci container stopped
+// (design/adr/0074), distinct from BackendDown.
+const BackendStopped = "stopped"
 
 // Maintenance scopes.
 const (

@@ -42,6 +42,13 @@ const (
 	// the database could.
 	KindHoldApprove = "hold_approve"
 	KindHoldDeny    = "hold_deny"
+	// KindStop closes one oci backend's container and keeps it stopped;
+	// KindStart clears the stop and dials it again (design/adr/0074). Like
+	// redial they carry the backend in Request.Target. The durable intent is
+	// the backend_stop table the management service writes; these only wake
+	// serve to act on it now.
+	KindStop  = "stop"
+	KindStart = "start"
 )
 
 // States of a request.

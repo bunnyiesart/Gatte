@@ -56,18 +56,33 @@
   <div class="group row">
     <span class="row-text">
       <span class="row-title">Operator actions</span>
-      <span class="row-detail">Approving the configuration signs it with the gateway key; it approves no tool. Reconnect drops the connection to the backend and connects again. Removing drops the approvals with it.</span>
+      <span class="row-detail">Approving the configuration signs it with the gateway key; it approves no tool. {{if $d.Lifecycle}}Restart removes the container and starts it again; Start brings a stopped container back.{{else}}Reconnect drops the connection to the backend and connects again.{{end}} Removing drops the approvals with it.</span>
     </span>
     <div class="actions-inline">
       {{if $d.Root}}
       <form method="post" action="{{$base}}/servers/{{.Name}}/sign"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn{{if ne .Signature "yes"}} primary{{end}} small">{{if eq .Signature "yes"}}Approve again{{else}}Approve configuration{{end}}</button></form>
       {{end}}
-      {{if $d.Redial}}
+      {{if $d.Lifecycle}}
+        {{if eq (stateOf .Health) "stopped"}}
+        <form method="post" action="{{$base}}/servers/{{.Name}}/start"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn small">Start</button></form>
+        {{else}}
+        <a class="btn small" href="{{$base}}/servers/{{.Name}}/restart">Restart</a>
+        {{end}}
+      {{else if $d.Redial}}
       <form method="post" action="{{$base}}/servers/{{.Name}}/redial"><input type="hidden" name="csrf" value="{{$csrf}}"><button class="btn small">Reconnect</button></form>
       {{end}}
     </div>
   </div>
   {{if not $d.Root}}<p class="caption">Approving the configuration needs root's accounts socket: start the console with <code>sudo mcp-gateway ui -manage-users</code>, or approve it in the terminal with <code>sudo mcp-gateway sign {{vis .Name}}</code>.</p>{{end}}
+
+  {{if and $d.Lifecycle (ne (stateOf .Health) "stopped")}}
+  <form class="group form" method="post" action="{{$base}}/servers/{{.Name}}/stop">
+    <input type="hidden" name="csrf" value="{{$csrf}}">
+    <label class="field wide"><span>Stop this container — type its name to confirm</span><input name="confirm" required autocomplete="off" spellcheck="false" class="mono" placeholder="{{vis .Name}}"></label>
+    <div class="form-end"><button class="btn small destructive">Stop</button></div>
+  </form>
+  <p class="caption">Stopping removes the container and keeps it stopped for every analyst until it is started. Type the name to confirm.</p>
+  {{end}}
 
   <form class="group form" method="post" action="{{$base}}/servers/{{.Name}}/remove">
     <input type="hidden" name="csrf" value="{{$csrf}}">

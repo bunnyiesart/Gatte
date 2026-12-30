@@ -535,6 +535,7 @@ func newFullHarness(t *testing.T, maxResultBytes int64, q quotaSetup, allowed ..
 		Logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Maintenance:   h.health,
 		State:         h.health,
+		Stop:          h.health,
 		RoundInterval: testRoundInterval,
 	}
 	gw, err := New(h.cfg)
@@ -2918,6 +2919,7 @@ func TestAuditReasons_AreAStableWireContract(t *testing.T) {
 		{reasonAuthFlood, "auth failures rate-limited"},
 		{reasonBackendReconnecting, "backend unavailable: reconnecting"},
 		{reasonBackendDown, "backend unavailable: down"},
+		{reasonBackendStopped, "backend unavailable: stopped"},
 		{reasonBackendMaintenance, "backend in maintenance"},
 		{reasonBackendUpFirst, "backend up: first observed"},
 		{reasonBackendDownPrefix, "backend down"},
@@ -2939,7 +2941,7 @@ func TestAuditReasons_AreAStableWireContract(t *testing.T) {
 		reasonNotVisible, reasonAuthFailed, reasonUpstreamTimeout, reasonCallCancelled,
 		reasonUpstreamFailed, reasonResultTooLarge, reasonResultSchemaViolation,
 		reasonUpstreamGone, reasonAuthFlood,
-		reasonBackendReconnecting, reasonBackendDown, reasonBackendMaintenance,
+		reasonBackendReconnecting, reasonBackendDown, reasonBackendStopped, reasonBackendMaintenance,
 		reasonBackendUpFirst, reasonBackendDownPrefix, reasonBackendUpPrefix, reasonBackendRemoved,
 	} {
 		if r == "" {

@@ -462,6 +462,63 @@ func (s *Server) redialUpstream(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sr)
 }
 
+// stopUpstream mirrors the real backend (design/adr/0074): a non-oci backend
+// is refused not_managed, an oci one is stopped and its health moves to the
+// stopped state so a later read draws the Start action and the stopped badge.
+func (s *Server) stopUpstream(w http.ResponseWriter, r *http.Request) {
+	var req adminapi.RedialRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.findUpstream(req.Upstream)
+	if u == nil {
+		writeErr(w, adminapi.NewError(adminapi.CodeNotFound, "no backend %q", req.Upstream))
+		return
+	}
+	if u.Transport != adminapi.UpstreamTransportOCI {
+		sr := s.newServeReq(adminapi.ServeKindStop, req.Upstream)
+		sr.Outcome, sr.Refusal, sr.Messages = adminapi.ServeOutcomeRefused, adminapi.RefusalNotManaged, []string{"not a container Gatte runs"}
+		writeJSON(w, http.StatusOK, sr)
+		return
+	}
+	if u.Health != nil {
+		u.Health.State, u.Health.Live, u.Health.Cause = adminapi.BackendStopped, false, "stopped"
+	}
+	sr := s.newServeReq(adminapi.ServeKindStop, req.Upstream)
+	sr.Redial = &adminapi.RedialOutcome{WasConnected: true, Live: false, Cause: "stopped"}
+	writeJSON(w, http.StatusOK, sr)
+}
+
+// startUpstream mirrors the real backend: it brings a stopped oci backend back
+// up.
+func (s *Server) startUpstream(w http.ResponseWriter, r *http.Request) {
+	var req adminapi.RedialRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u := s.findUpstream(req.Upstream)
+	if u == nil {
+		writeErr(w, adminapi.NewError(adminapi.CodeNotFound, "no backend %q", req.Upstream))
+		return
+	}
+	if u.Transport != adminapi.UpstreamTransportOCI {
+		sr := s.newServeReq(adminapi.ServeKindStart, req.Upstream)
+		sr.Outcome, sr.Refusal, sr.Messages = adminapi.ServeOutcomeRefused, adminapi.RefusalNotManaged, []string{"not a container Gatte runs"}
+		writeJSON(w, http.StatusOK, sr)
+		return
+	}
+	if u.Health != nil {
+		u.Health.State, u.Health.Live, u.Health.Cause = adminapi.BackendUp, true, ""
+	}
+	sr := s.newServeReq(adminapi.ServeKindStart, req.Upstream)
+	sr.Redial = &adminapi.RedialOutcome{WasConnected: false, Live: true}
+	writeJSON(w, http.StatusOK, sr)
+}
+
 func (s *Server) serveRequest(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	s.mu.Lock()

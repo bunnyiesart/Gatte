@@ -24,6 +24,12 @@ const (
 	// as reload and redial (design/adr/0066).
 	ServeKindHoldApprove = "hold_approve"
 	ServeKindHoldDeny    = "hold_deny"
+	// ServeKindStop and ServeKindStart are the oci lifecycle actions
+	// (design/adr/0074), on the same serve-control path: stop closes the
+	// container and keeps it stopped, start brings it back. restart is NOT a
+	// kind of its own -- the console relabels ServeKindRedial on oci.
+	ServeKindStop  = "stop"
+	ServeKindStart = "start"
 )
 
 // States of a ServeRequest.
@@ -61,6 +67,11 @@ const (
 	RefusalSuperseded = "superseded_by_restart"
 	// RefusalNotRung: the request was filed and serve could not be rung.
 	RefusalNotRung = "serve_not_rung"
+	// RefusalNotManaged: a lifecycle action (stop/start/restart) was asked for
+	// a backend whose container Gatte does not run -- a stdio, http or remote
+	// entry (design/adr/0074 §3). The decision is the transport's, like the
+	// resource reader's "n/a (not Gatte-run)".
+	RefusalNotManaged = "not_managed"
 )
 
 // RedialRequest names the backend to drop and dial again.
@@ -158,6 +169,24 @@ func (c *Client) Reload(ctx context.Context) (ServeRequest, error) {
 func (c *Client) RedialUpstream(ctx context.Context, r RedialRequest) (ServeRequest, error) {
 	var out ServeRequest
 	err := c.do(ctx, http.MethodPost, "/v1/upstreams/redial", nil, r, &out)
+	return out, err
+}
+
+// StopUpstream asks the running gateway to stop one oci backend's container
+// and keep it stopped (design/adr/0074). The hold is durable: it survives the
+// auto-redial and a restart until StartUpstream clears it. It reuses
+// RedialRequest and answers a ServeRequest the same way redial does.
+func (c *Client) StopUpstream(ctx context.Context, r RedialRequest) (ServeRequest, error) {
+	var out ServeRequest
+	err := c.do(ctx, http.MethodPost, "/v1/upstreams/stop", nil, r, &out)
+	return out, err
+}
+
+// StartUpstream asks the running gateway to clear the stop of one oci backend
+// and dial it again (design/adr/0074): the inverse of StopUpstream.
+func (c *Client) StartUpstream(ctx context.Context, r RedialRequest) (ServeRequest, error) {
+	var out ServeRequest
+	err := c.do(ctx, http.MethodPost, "/v1/upstreams/start", nil, r, &out)
 	return out, err
 }
 

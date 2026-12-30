@@ -142,6 +142,39 @@ func (g *Gateway) Redial(ctx context.Context, name string) (connected bool, err 
 	return true, nil
 }
 
+// Stop marks the live connection of name gone with the stopped cause, so an
+// analyst's call in flight is answered with the honest "stopped" state at
+// once rather than waiting for the round that closes the container
+// (design/adr/0074). The durable intent is the backend_stop table the
+// management service wrote before filing this; the round reads it, closes the
+// connection and does not dial it back, and a restart re-reads it. This only
+// moves the in-memory liveness forward.
+//
+// connected is false for a backend with no live connection: nothing is
+// marked, and the hold still keeps it stopped. Unlike Redial it does NOT
+// refuse while dials are held back -- a stop registers its intent either way
+// (design/adr/0074 item 8).
+func (g *Gateway) Stop(ctx context.Context, name string) (connected bool, err error) {
+	g.mu.Lock()
+	if g.closed {
+		g.mu.Unlock()
+		return false, ErrClosed
+	}
+	up, live := g.conns[name]
+	if !live || g.gone[name] == up {
+		g.mu.Unlock()
+		return false, nil
+	}
+	g.gone[name] = up
+	var ev *healthEvent
+	if _, known := g.health[name]; known {
+		ev = g.observeLive(name, false, health.CauseStopped, false, g.now())
+	}
+	g.mu.Unlock()
+	g.writeHealthEvents(ctx, []*healthEvent{ev})
+	return true, nil
+}
+
 // BackendState is what this process knows of one backend's life: whether
 // it is live, why not, and whether it is known at all.
 func (g *Gateway) BackendState(name string) (live bool, cause health.Cause, known bool) {

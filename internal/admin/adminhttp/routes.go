@@ -173,6 +173,22 @@ var table = []route{
 		v, err := s.o.Service.Redial(r.Context(), r.actor, req)
 		return 200, v, err
 	}},
+	{Route{"POST", "/v1/upstreams/stop", "stopUpstream", opSock}, func(s *Server, r *request) (int, any, error) {
+		var req adminapi.RedialRequest
+		if err := r.decode(&req); err != nil {
+			return 0, nil, err
+		}
+		v, err := s.o.Service.Stop(r.Context(), r.actor, req)
+		return 200, v, err
+	}},
+	{Route{"POST", "/v1/upstreams/start", "startUpstream", opSock}, func(s *Server, r *request) (int, any, error) {
+		var req adminapi.RedialRequest
+		if err := r.decode(&req); err != nil {
+			return 0, nil, err
+		}
+		v, err := s.o.Service.Start(r.Context(), r.actor, req)
+		return 200, v, err
+	}},
 	{Route{"GET", "/v1/serve-requests/{id}", "serveRequest", opSock}, func(s *Server, r *request) (int, any, error) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id < 1 {
@@ -445,6 +461,12 @@ func whoami(s *Server, r *request) (int, any, error) {
 	// (design/adr/0072): the console draws the panel on this feature alone.
 	if s.o.Service.ResourcesEnabled() {
 		features = append(features, adminapi.FeatureBackendResources)
+	}
+	// The oci lifecycle actions, only where serve-control and podman are both
+	// present and the configuration opts in (design/adr/0074 §5): the console
+	// draws Stop/Start/Restart on this feature alone.
+	if s.o.Service.OCILifecycle() {
+		features = append(features, adminapi.FeatureOCILifecycle)
 	}
 	return 200, adminapi.WhoAmI{
 		APIVersions:     []string{"v1"},

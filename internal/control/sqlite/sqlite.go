@@ -108,16 +108,17 @@ func (s *Store) Process(ctx context.Context) (control.Process, error) {
 // Submit files a pending request and returns its id.
 func (s *Store) Submit(ctx context.Context, r control.Request) (int64, error) {
 	switch r.Kind {
-	// reload, redial, hold_approve and hold_deny are the known set
-	// (design/adr/0044, 0066); any other kind is refused here, before a row
-	// is written, so a request serve could not act on never enters the table.
+	// reload, redial, stop, start, hold_approve and hold_deny are the known
+	// set (design/adr/0044, 0066, 0074); any other kind is refused here, before
+	// a row is written, so a request serve could not act on never enters the
+	// table.
 	case control.KindReload:
 		if r.Target != "" {
 			return 0, fmt.Errorf("%w: a reload names no backend", control.ErrInvalid)
 		}
-	case control.KindRedial:
+	case control.KindRedial, control.KindStop, control.KindStart:
 		if r.Target == "" {
-			return 0, fmt.Errorf("%w: a redial names its backend", control.ErrInvalid)
+			return 0, fmt.Errorf("%w: a lifecycle request names its backend", control.ErrInvalid)
 		}
 	case control.KindHoldApprove, control.KindHoldDeny:
 		// The target is the hold id, not a backend: a hold decision names

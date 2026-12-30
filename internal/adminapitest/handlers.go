@@ -38,6 +38,8 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/upstreams", s.listUpstreams)
 	m.HandleFunc("POST /v1/upstreams", s.registerUpstream)
 	m.HandleFunc("POST /v1/upstreams/redial", s.redialUpstream)
+	m.HandleFunc("POST /v1/upstreams/stop", s.stopUpstream)
+	m.HandleFunc("POST /v1/upstreams/start", s.startUpstream)
 	m.HandleFunc("GET /v1/upstreams/{name}", s.getUpstream)
 	m.HandleFunc("GET /v1/upstreams/{name}/resources/history", s.upstreamResourceHistory)
 	m.HandleFunc("DELETE /v1/upstreams/{name}", s.deregisterUpstream)

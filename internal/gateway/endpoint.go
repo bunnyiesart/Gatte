@@ -573,6 +573,12 @@ type Config struct {
 	// of the next boot (ADR-0041 items 4 and 7). Optional: nil keeps it in
 	// memory only. A write failure is logged and changes nothing served.
 	State health.StateStore
+	// Stop is the durable operator intent to keep an oci backend's container
+	// stopped (design/adr/0074). Read every round and at boot to gate the dial
+	// rule, FAIL-SAFE: an unreadable table keeps the last-known held backends
+	// stopped, the opposite direction of Maintenance. Optional: nil means
+	// nothing is ever held stopped.
+	Stop health.StopReader
 	// RoundInterval is the maintenance loop's interval, from which a
 	// caller is told roughly when the next reconnect attempt is. Optional:
 	// zero leaves next_attempt unknown.
@@ -740,10 +746,16 @@ type Gateway struct {
 	// the rest is guarded by mu.
 	maint         health.MaintenanceReader
 	state         health.StateStore
+	stop          health.StopReader
 	roundInterval time.Duration
 	boot          time.Time
 	// health is the fact of life of every servable backend.
 	health map[string]*backendHealth
+	// stopped is the set of backends an operator is keeping stopped
+	// (design/adr/0074), as the last round read it from the Stop port. It is
+	// kept across a failed read so that an unreadable table cannot revive a
+	// held backend (fail-safe). Guarded by mu.
+	stopped map[string]bool
 	// servable is the set of the most recent round, nil before the first.
 	servable map[string]bool
 	// heldBack is the quota freeze of the most recent round: no dial is
@@ -940,9 +952,11 @@ func New(cfg Config) (*Gateway, error) {
 	g := &Gateway{
 		maint:          cfg.Maintenance,
 		state:          cfg.State,
+		stop:           cfg.Stop,
 		roundInterval:  cfg.RoundInterval,
 		boot:           boot,
 		health:         map[string]*backendHealth{},
+		stopped:        map[string]bool{},
 		listing:        map[string][]health.ListedTool{},
 		dirtyListing:   map[string]bool{},
 		unlisted:       map[string]Upstream{},
@@ -1114,6 +1128,12 @@ func (g *Gateway) Connect(ctx context.Context) error {
 	g.lastRound = g.now()
 	g.mu.Unlock()
 
+	// The stop holds, read at boot (design/adr/0074): a backend an operator
+	// stopped is NOT dialed back by this restart. This is the half of the
+	// anti-resurrection rule a bare auto-redial would miss -- a process that
+	// forgets the hold at boot revives exactly what was stopped.
+	stopped := g.readStops(ctx)
+
 	// Each ready entry is brought up and listed in its own goroutine, all
 	// under ctx, and handed to the quarantine as soon as it answers. Done
 	// one after another, as it used to be, a backend whose dial or
@@ -1130,12 +1150,21 @@ func (g *Gateway) Connect(ctx context.Context) error {
 	// the quarantine is consulted while ctx is still live for everyone who
 	// answered in time. Failures are joined in name order afterwards so the
 	// error does not depend on who answered first.
-	answers := make(chan broughtUp, len(ready))
+	bring := make([]registry.UpstreamServer, 0, len(ready))
 	for _, entry := range ready {
+		if stopped[entry.Name] {
+			g.log.InfoContext(ctx, "gateway: upstream is stopped by an operator; not dialing it at boot",
+				slog.String("upstream", entry.Name))
+			continue
+		}
+		bring = append(bring, entry)
+	}
+	answers := make(chan broughtUp, len(bring))
+	for _, entry := range bring {
 		go func() { answers <- g.bringUpAndList(ctx, entry) }()
 	}
-	perUpstream := make(map[string][]error, len(ready))
-	for range ready {
+	perUpstream := make(map[string][]error, len(bring))
+	for range bring {
 		got := <-answers
 		perUpstream[got.entry.Name] = got.errs
 		if got.up == nil {
@@ -1167,7 +1196,9 @@ func (g *Gateway) Connect(ctx context.Context) error {
 	dialedAll := make(map[string]bool, len(ready))
 	for _, entry := range ready {
 		readyNames = append(readyNames, entry.Name)
-		dialedAll[entry.Name] = true
+		// A stopped backend was not dialed, so it has no attempt to stamp;
+		// settleHealth reads g.stopped and records it as stopped.
+		dialedAll[entry.Name] = !stopped[entry.Name]
 		if _, up := conns[entry.Name]; up {
 			continue
 		}
@@ -1366,6 +1397,12 @@ func (g *Gateway) Reconcile(ctx context.Context) error {
 	g.lastRound = g.now()
 	g.mu.Unlock()
 
+	// The stop holds, read every round (design/adr/0074): a held backend is
+	// not dialed, and one that is still live is closed this round -- the
+	// first-round sweep that makes a stop stick against the auto-redial of
+	// ADR-0024. Fail-safe: an unreadable table keeps the last set.
+	stopped := g.readStops(ctx)
+
 	var failures []error
 
 	// The quota's cross-check against the registry, every round and not
@@ -1482,6 +1519,15 @@ func (g *Gateway) Reconcile(ctx context.Context) error {
 			drop[name] = true
 			g.log.InfoContext(ctx, "gateway: upstream is no longer servable per the registry; closing it",
 				slog.String("upstream", name))
+		case stopped[name]:
+			// An operator stopped this backend (design/adr/0074). Close the
+			// live container and do NOT drop its routes: its tools keep their
+			// stable listing, so a call in the gap is answered with the honest
+			// "stopped" state and not "unknown tool". It is kept out of toDial
+			// below, so the round does not bring it back.
+			remove = append(remove, name)
+			g.log.InfoContext(ctx, "gateway: upstream stopped by an operator; closing the connection and keeping it stopped",
+				slog.String("upstream", name))
 		case specChanged(dialed[name], entry):
 			remove = append(remove, name)
 			g.log.InfoContext(ctx, "gateway: upstream entry changed; closing the connection so it can be re-dialed from the new entry",
@@ -1517,6 +1563,13 @@ func (g *Gateway) Reconcile(ctx context.Context) error {
 
 	var toDial []string
 	for _, name := range wantNames {
+		if stopped[name] {
+			// Held stopped by an operator (design/adr/0074): the dial rule of
+			// ADR-0024 ("registered and not connected -> dial") is gated here,
+			// which is the whole point -- otherwise the next round would revive
+			// exactly what the stop just closed.
+			continue
+		}
 		if _, stillLive := live[name]; stillLive && !slices.Contains(remove, name) {
 			continue
 		}
@@ -3820,6 +3873,11 @@ type Status struct {
 	BackendsUp           int
 	BackendsReconnecting int
 	BackendsDown         int
+	// BackendsStopped counts the backends an operator is keeping stopped
+	// (design/adr/0074). Counted apart from down on purpose: a stopped backend
+	// is an operator's decision, not a fault, so it must NOT trip the
+	// backends_down alert.
+	BackendsStopped int
 }
 
 // Status returns the current counters and fleet state.
@@ -3832,11 +3890,13 @@ type Status struct {
 func (g *Gateway) Status() Status {
 	g.mu.RLock()
 	upstreams, tools, suspended := len(g.conns), len(g.routes), g.suspended
-	var up, reconnecting, down int
+	var up, reconnecting, down, stopped int
 	for _, b := range g.health {
 		switch {
 		case b.live:
 			up++
+		case b.cause == health.CauseStopped:
+			stopped++
 		case b.cause == health.CauseHeldBack:
 			down++
 		default:
@@ -3855,6 +3915,7 @@ func (g *Gateway) Status() Status {
 		BackendsUp:           up,
 		BackendsReconnecting: reconnecting,
 		BackendsDown:         down,
+		BackendsStopped:      stopped,
 	}
 }
 

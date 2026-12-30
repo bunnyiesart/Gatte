@@ -155,7 +155,45 @@ const (
 	// CauseRedial: an operator asked for this backend to be dropped and
 	// dialled again (`upstream redial`, design/adr/0044).
 	CauseRedial Cause = "redial"
+	// CauseStopped: an operator stopped this oci backend's container and is
+	// keeping it down (`upstream stop`, design/adr/0074). Unlike the other
+	// causes it is a durable intent, not a transient dial failure: the round
+	// skips dialing it and a serve restart re-reads it rather than reviving.
+	CauseStopped Cause = "stopped"
 )
+
+// Stop is one durable operator intent to keep an oci backend's container
+// stopped (design/adr/0074). It lives in its own table, read fail-safe: an
+// unreadable state keeps a held backend stopped, the opposite of
+// maintenance's fail-open direction, because a backend is stopped precisely
+// when it must not come back on its own.
+type Stop struct {
+	// Target is the backend's registered name.
+	Target string
+	// SetBy and SetAt are the operator and the instant the stop was filed.
+	// Like maintenance's SetBy/SetAt they never reach an analyst.
+	SetBy string
+	SetAt time.Time
+}
+
+// StopReader is what the gateway process holds: it reads the whole hold
+// table, every Reconcile round and at boot, and nothing else.
+type StopReader interface {
+	// Stops returns every stop intent, keyed by target. An error wraps
+	// ErrUnavailable; the gateway then keeps the last set it read (fail-safe).
+	Stops(ctx context.Context) (map[string]Stop, error)
+}
+
+// StopStore is the management service's port: it reads the holds and files
+// or clears one.
+type StopStore interface {
+	StopReader
+	// SetStop records the intent to keep m.Target stopped. An existing row
+	// keeps its SetAt; changed reports whether a new row was written.
+	SetStop(ctx context.Context, m Stop) (changed bool, err error)
+	// ClearStop removes the stop of target and reports whether there was one.
+	ClearStop(ctx context.Context, target string) (cleared bool, err error)
+}
 
 // BackendRecord is what the gateway process last observed about one
 // servable backend.

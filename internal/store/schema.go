@@ -73,7 +73,13 @@ import (
 // EXISTS beside backend_resources (which is unchanged), so a version-8 file
 // gains an empty table at the next start; like backend_resources it carries
 // only measured numbers, never any upstream output.
-const SchemaVersion = 9
+//
+// 10 (ADR-0074): the backend_stop table, the durable operator intent to keep
+// an oci backend's container stopped. A new CREATE TABLE IF NOT EXISTS beside
+// the health tables, so a version-9 file gains an empty table at the next
+// start; it carries only a backend name and who stopped it when, never any
+// upstream output.
+const SchemaVersion = 10
 
 // ErrSchemaTooNew means the file was written by a binary that knows a
 // newer schema than this one.

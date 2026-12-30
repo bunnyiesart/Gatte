@@ -18,7 +18,7 @@ import (
 // timeLayout matches the other adapters', so one file has one date format.
 const timeLayout = time.RFC3339Nano
 
-// Migrate creates the four tables if they do not exist. Idempotent, and
+// Migrate creates the five tables if they do not exist. Idempotent, and
 // named in the composition root's migration map: a gateway whose
 // maintenance table is missing would read "no maintenance" on every call
 // (the read is fail-open) and log an error per call instead of failing at
@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS serve_status (
 	last_round_at          TEXT NOT NULL,
 	round_interval_seconds INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS backend_stop (
+	target TEXT PRIMARY KEY,
+	set_by TEXT NOT NULL,
+	set_at TEXT NOT NULL
+);
 `
 	if _, err := db.Exec(stmt); err != nil {
 		return fmt.Errorf("health/sqlite: migrate: %w", err)
@@ -74,6 +79,7 @@ var (
 	_ health.MaintenanceStore = (*Store)(nil)
 	_ health.StateStore       = (*Store)(nil)
 	_ health.StateReader      = (*Store)(nil)
+	_ health.StopStore        = (*Store)(nil)
 )
 
 // New returns a Store over db, which must already be migrated.
@@ -342,7 +348,64 @@ func (s *Store) Serve(ctx context.Context) (health.ServeStatus, bool, error) {
 	return st, true, nil
 }
 
-// Forget removes the maintenance, health and listing of name, for
+// Stops implements health.StopReader: the whole hold table, keyed by
+// target. Read on every round and at boot, and a handful of rows.
+func (s *Store) Stops(ctx context.Context) (map[string]health.Stop, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT target, set_by, set_at FROM backend_stop ORDER BY target`)
+	if err != nil {
+		return nil, unavailable("stops", err)
+	}
+	defer rows.Close()
+	out := map[string]health.Stop{}
+	for rows.Next() {
+		var m health.Stop
+		var setAt string
+		if err := rows.Scan(&m.Target, &m.SetBy, &setAt); err != nil {
+			return nil, unavailable("stops: scan", err)
+		}
+		if m.SetAt, err = parseTime(setAt); err != nil {
+			return nil, unavailable("stops: set_at of "+m.Target, err)
+		}
+		out[m.Target] = m
+	}
+	if err := rows.Err(); err != nil {
+		return nil, unavailable("stops", err)
+	}
+	return out, nil
+}
+
+// SetStop implements health.StopStore. An existing row keeps its set_by and
+// set_at: a repeated stop of the same backend changes nothing.
+func (s *Store) SetStop(ctx context.Context, m health.Stop) (bool, error) {
+	if m.Target == "" || m.SetBy == "" || m.SetAt.IsZero() {
+		return false, fmt.Errorf("%w: target, set_by and set_at are required", health.ErrInvalid)
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO backend_stop (target, set_by, set_at) VALUES (?, ?, ?) ON CONFLICT (target) DO NOTHING`,
+		m.Target, m.SetBy, formatTime(m.SetAt))
+	if err != nil {
+		return false, unavailable("set stop", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, unavailable("set stop", err)
+	}
+	return n > 0, nil
+}
+
+// ClearStop implements health.StopStore.
+func (s *Store) ClearStop(ctx context.Context, target string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM backend_stop WHERE target = ?`, target)
+	if err != nil {
+		return false, unavailable("clear stop", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, unavailable("clear stop", err)
+	}
+	return n > 0, nil
+}
+
+// Forget removes the maintenance, health, listing and stop of name, for
 // `upstream deregister`: a name registered again inherits nothing, for the
 // reason quarantine.Store.Forget gives.
 func (s *Store) Forget(ctx context.Context, name string) error {
@@ -355,6 +418,7 @@ func (s *Store) Forget(ctx context.Context, name string) error {
 		`DELETE FROM maintenance WHERE target = ?`,
 		`DELETE FROM backend_health WHERE backend = ?`,
 		`DELETE FROM backend_listing WHERE backend = ?`,
+		`DELETE FROM backend_stop WHERE target = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt, name); err != nil {
 			return unavailable("forget "+name, err)

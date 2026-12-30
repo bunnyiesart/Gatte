@@ -67,6 +67,10 @@ type Deps struct {
 	// and itself (design/adr/0041 item 7). nil: the overview and the
 	// upstream list carry no health.
 	Health health.StateReader
+	// StopStore writes and clears the durable stop intent for an oci backend
+	// (design/adr/0074). nil: the lifecycle actions answer internal and whoami
+	// omits FeatureOCILifecycle.
+	StopStore health.StopStore
 	// Resources is what the gateway process last wrote about each managed
 	// backend's container resource use (design/adr/0072). nil: the feature
 	// is off -- whoami omits it and the upstream list carries no resources.

@@ -152,6 +152,17 @@ func (s *Service) OCIRegister() bool {
 	return s.ConsoleManages() && s.d.RegisterEntry != nil && s.ociRuntime() == nil
 }
 
+// OCILifecycle reports whether the oci lifecycle actions (stop/start/restart)
+// are offered through this backend (design/adr/0074 §5): the serve-control
+// store is wired, the host has podman (the FeatureOCIRegister predicate) and
+// the configuration opts in. whoami lists FeatureOCILifecycle on it, so the
+// podman-less published image never draws the lifecycle buttons, and a
+// deployment can turn the destructive stop off on its own.
+func (s *Service) OCILifecycle() bool {
+	cfg, err := s.d.Config()
+	return err == nil && cfg.OCI.Lifecycle && s.d.Control != nil && s.d.StopStore != nil && s.ociRuntime() == nil
+}
+
 func (s *Service) ociRuntime() error {
 	if s.d.OCIRuntime == nil {
 		return errors.New("this backend does not run containers")

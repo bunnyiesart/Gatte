@@ -503,6 +503,9 @@ func newAdminService(db *sql.DB, loadCfg func() (*config.Config, error), stderr 
 		// What serve last wrote about its backends and itself: this is
 		// another process and reads it from the same database.
 		Health: healthsqlite.New(db),
+		// The durable oci stop intent (design/adr/0074), written and cleared
+		// here and read by serve every round, over the same database.
+		StopStore: healthsqlite.New(db),
 		// What serve last wrote about each managed backend's container
 		// resource use (design/adr/0072), from the same database.
 		Resources:  resourcesqlite.New(db),

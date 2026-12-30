@@ -1,7 +1,11 @@
 package gatteweb
 
 // Per-backend resource accounting (design/adr/0072) as the server-detail panel
-// at DetailPanel Order 50, after Maintenance's 40. It is read-only: the sample
+// registered at DetailPanel Order 50. On the backend page the server.html
+// template promotes this one panel to the top, above Entry, so the page opens
+// like a VPS control panel with usage first; the Order still governs where it
+// would sit among the other panels if that promotion were removed. It is
+// read-only: the sample
 // rides on the backend's UpstreamDetail (d.Resources), written by the serve
 // process, so the panel makes no call of its own and draws no form. A backend
 // Gatte does not run as a container has no container to measure and reports

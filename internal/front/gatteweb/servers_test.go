@@ -24,7 +24,7 @@ func TestServersList_ShowsResourceUsagePerRow(t *testing.T) {
 	}
 	s := w.Body.String()
 	for _, want := range []string{
-		"<th>Resource usage</th>",
+		">Resource usage</th>",
 		`<td class="t-usage"`,
 		`<meter class="gauge"`, `value="12.4"`, // casemgmt CPU
 		`class="gauge ok"`, `value="188743680"`, // casemgmt memory, 180 MiB in bytes
@@ -40,10 +40,10 @@ func TestServersList_ShowsResourceUsagePerRow(t *testing.T) {
 }
 
 // TestServersList_ShowsResourceTotal: with FeatureBackendResources on, the list
-// closes with a fleet total so the whole draw reads without adding the rows by
-// eye (design/adr/0072). In the seed only casemgmt is measured, so the total
-// covers one backend: 12.4% CPU (0.12 cores) and 180/512 MiB of memory, with the
-// memory bar over the summed ceiling and no inline style (the CSP forbids it).
+// opens with a fleet overview panel so the whole draw reads without adding the
+// rows by eye (design/adr/0072). In the seed only casemgmt is measured, so the
+// overview covers one backend: 12.4% CPU (0.12 cores) and 180/512 MiB of memory,
+// with the memory bar over the summed ceiling and no inline style (CSP forbids it).
 func TestServersList_ShowsResourceTotal(t *testing.T) {
 	f, _ := testFrontOn(t)
 	w := httptest.NewRecorder()
@@ -53,18 +53,17 @@ func TestServersList_ShowsResourceTotal(t *testing.T) {
 	}
 	s := w.Body.String()
 	for _, want := range []string{
-		`<tfoot>`,
-		`class="totals"`,
-		">Total<",
-		"1 running",            // only casemgmt measured
-		"0.12 cores",           // 12.4% summed as cores
-		"12.4%",                // CPU share
-		`value="188743680"`,    // summed memory used, 180 MiB in bytes
-		`max="536870912"`,      // summed ceiling, 512 MiB in bytes
-		"180 MiB / 512 MiB",    // used / limit
+		`class="overview"`,
+		`class="stat"`,
+		">Running<",
+		"0.12 cores of 1 in use", // 12.4% summed as cores, over one backend
+		"12.4%",                  // CPU share
+		`value="188743680"`,      // summed memory used, 180 MiB in bytes
+		`max="536870912"`,        // summed ceiling, 512 MiB in bytes
+		"180 MiB / 512 MiB",      // used / limit
 	} {
 		if !strings.Contains(s, want) {
-			t.Errorf("servers list total is missing %q\n%s", want, s)
+			t.Errorf("servers list overview is missing %q\n%s", want, s)
 		}
 	}
 	if strings.Contains(s, "style=") {

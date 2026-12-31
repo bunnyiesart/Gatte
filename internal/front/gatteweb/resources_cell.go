@@ -55,6 +55,12 @@ type resourcesTotal struct {
 	HasCPU  bool
 	Cores   string
 	Percent string
+	// CPUMeterValue/Max drive the fleet CPU gauge. The fleet is given a budget
+	// of N cores (one core per measured backend), the same one-core reading
+	// convention the per-row and per-backend gauges use, so value is the summed
+	// percent and max is N*100.
+	CPUMeterValue string
+	CPUMeterMax   string
 
 	HasMem     bool
 	MemUsed    string
@@ -95,6 +101,8 @@ func resourcesTotalOf(ups []adminapi.Upstream) resourcesTotal {
 	if t.HasCPU {
 		t.Cores = strconv.FormatFloat(cpuSum/100, 'f', 2, 64)
 		t.Percent = trimFloat(cpuSum) + "%"
+		t.CPUMeterValue = trimFloat(cpuSum)
+		t.CPUMeterMax = strconv.Itoa(t.N * 100)
 	}
 	if t.HasMem {
 		t.MemUsed = humanBytes(memUsed)
